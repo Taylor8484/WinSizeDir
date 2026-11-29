@@ -39,7 +39,7 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 | ADR-008 | Privileged metadata disclosure policy and service identity | **Direction agreed** (maintainer, 2026-11-28): administrator opt-in at install lets all interactive local users see totals; per-user filtering deferred. ADR and threat model not yet written; fail closed until accepted |
 | ADR-009 | Anti-cheat compatibility, narrow process scope, no evasion, safe disable/uninstall | Agreed requirements; compatibility is unverified |
 | ADR-010 | MSI deployment (WiX candidate), signed releases, offline compatibility data | Proposed; installer/loading/signing choices pending |
-| ADR-011 | Open-source licensing | **Decided** (maintainer, 2026-11-28): GPL-3.0. Open detail: `GPL-3.0-only` or `GPL-3.0-or-later` |
+| ADR-011 | Open-source licensing | **Decided** (maintainer, 2026-11-28): GPL-3.0; variant `GPL-3.0-or-later` (maintainer, 2026-11-29) |
 
 Each ADR has a file in `docs/adr/`. Do not treat candidate APIs, illustrative targets, or proposed implementation details as tested facts. Do not silently resolve open ADRs. Record the evidence, trade-offs, test outcomes and recommendation before promoting an ADR to accepted. Maintainer decisions are logged in `docs/decisions-log.md`.
 
@@ -175,4 +175,4 @@ A single lead should coordinate interfaces and ADRs. Do not launch every phase i
 6. File reference normalization and data schema optimization (filename omission, link multiplicity); allocation metadata completeness and reparse/cloud semantics.
 7. IPC encoding, batch limits, refresh protocol, service/cache timeouts and invalidation subscription model.
 8. Target OS support matrix: exact Windows 11 builds, Windows 10 yes or no, ARM64 test hardware; installer and activation details; Native AOT feasibility; code signing and vendor compatibility testing process.
-9. Product name. `GPL-3.0-only` versus `GPL-3.0-or-later`.
+9. Product name.
