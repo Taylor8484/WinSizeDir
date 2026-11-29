@@ -29,7 +29,7 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 
 | ID | Decision | Status |
 |---|---|---|
-| ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | Agreed direction; both providers built and fixture-verified in a VM (Phase 0B); accelerator speed gate not shown, correctness case recorded; choice pending |
+| ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | **Accepted** (maintainer, 2026-11-29): option A. `FSCTL_QUERY_FILE_LAYOUT` primary for initial build and re-query; directory provider as fallback and oracle. Gate 3 reinterpreted as correctness; real-hardware validation still required |
 | ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | **Accepted for now** (maintainer, 2026-11-29; to be revisited if needed): `CFSFolder::_GetSize` hook, icon overlay identifier load point, DLL refuses to load outside Explorer. Evidence: gates 1 to 4 for one module identity in a virtual machine. Build-compatibility strategy: option C direction agreed, details open. Anti-cheat compatibility unverified |
 | ADR-003 | C#/.NET 10 LTS privileged Windows service; no kernel driver | Agreed direction |
 | ADR-004 | SQLite WAL, per-volume databases, materialized folder totals, bounded caches | Agreed direction |
@@ -170,7 +170,7 @@ A single lead should coordinate interfaces and ADRs. Do not launch every phase i
 1. Interception layer and activation mechanism: accepted for now (ADR-002, 2026-11-29), to be revisited if needed. Still open: validation on the host's module identity and with Memory Integrity, the gate 3 items not run, and anti-cheat compatibility.
 2. How new Windows builds become recognised (ADR-002). Direction agreed 2026-11-29: maps published by a project workflow and fetched by a low-privilege helper; to be confirmed after the Phase 0A spike. This is the one planned exception to offline-by-default operation in §1. Signing, default setting, offline fallback and disclosure are open.
 3. ADR-008 details for the agreed simple policy: default value, administrator wording, behavior when off, service account and required privileges, threat model.
-4. Whether file layout acceleration passes correctness, compatibility and speed gates; whether to ship a second provider (ADR-001).
+4. Provider decided (ADR-001, option A, 2026-11-29). Still open: validation on physical NVMe and HDD, the host's build, ARM64 and Windows 10; a reparse tag source that sees WOF-hidden reparse points.
 5. Current-state re-query and complete link-set strategy, including fallback and stale directory-entry metadata; exact journal watermark/pending-work model. `FindFirstFileNameW` is a documented candidate for link enumeration and must be tested in Phase 0B.
 6. File reference normalization and data schema optimization (filename omission, link multiplicity); allocation metadata completeness and reparse/cloud semantics.
 7. IPC encoding, batch limits, refresh protocol, service/cache timeouts and invalidation subscription model.

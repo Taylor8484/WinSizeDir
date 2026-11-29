@@ -1,6 +1,6 @@
 # ADR-001: Initial NTFS indexing mechanism
 
-**Status:** Proposed (direction agreed; both providers built and measured in a virtual machine; the choice between the options below is the maintainer's)  
+**Status:** Accepted by the maintainer on 2026-11-29: option A. The file layout provider (`FSCTL_QUERY_FILE_LAYOUT`) is the primary provider for both the initial build and re-query. The directory provider is the fallback when the query is unsupported, using option C's per-file correction, and the correctness oracle. Gate 3 of SPEC §5.2 is reinterpreted as a correctness case, not a speed case. Validation on real hardware and on the host's build is still required before release.  
 **Last updated:** 2026-11-29 (after step 9)  
 **Specification:** docs/spec/indexing.md (§5), docs/spec/accounting.md (§6), docs/spec/performance.md (§12)  
 **Research notes:** docs/research/indexing-harness-notes.md · **Raw results:** docs/benchmarks/2026-11-29-phase0b-vm/
@@ -30,7 +30,7 @@ The service needs, for every object on a fixed local NTFS volume: file identity,
 
 ## Decision / recommendation
 
-**No decision is taken here.** Revision of 2026-11-29, after step 9. This replaces the earlier recommendation, which is kept below as superseded.
+**Decision (maintainer, 2026-11-29): option A.** The options and the recommendation below are the basis of that decision. The earlier recommendation is kept below as superseded.
 
 ### What step 9 changed
 
@@ -119,6 +119,10 @@ What changed since the previous revision: this record had no measurements. Recom
 5. Performance against §12 on the reference system: **not run** (virtual-machine results only).
 
 ## Rollback or revisit conditions
+
+- If Microsoft changes or restricts `FSCTL_QUERY_FILE_LAYOUT` for user-mode callers, or a supported build rejects it, ship the fallback (option C) as primary for that build and revisit.
+- If the layout provider fails gate 1 or 2 on the host's module identity, on ARM64, or on physical NVMe or HDD, revisit before release.
+- If cold or warm enumeration on reference hardware misses the §12 targets, revisit.
 
 - If option 4 fails any of its gates, ship option 2 alone.
 - If correcting multi-link entries costs more than the §12 build budget on a real system volume, revisit: option 4, `FileHardLinkInformation`, or an accounting change through ADR-006.
