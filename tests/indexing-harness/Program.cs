@@ -44,6 +44,10 @@ internal static class Program
                 "enumerate" => Enumerate(options),
                 "compare" => Compare(options),
                 "links" => Links(options),
+                "crosscheck" => CrossCheck(options),
+                "filecheck" => FileCheck.Run(options.Require("root")),
+                "requery" => Requery.Run(options.Require("root"), options.Get("sizes", "1,10,100,1000,5000"), options.GetInt("repeats", 5)),
+                "probe" => Probe.Run(options.Require("root"), options.Get("match", string.Empty)),
                 "staleness" => Staleness.Run(options.Require("dir")),
                 "generate" => Generate(options),
                 _ => throw new ArgumentException($"Unknown command '{args[0]}'."),
@@ -102,7 +106,7 @@ internal static class Program
             return 0;
         }
 
-        if (provider != "directory")
+        if (provider is not ("directory" or "layout"))
         {
             throw new ArgumentException($"Unknown provider '{provider}'.");
         }
@@ -116,13 +120,48 @@ internal static class Program
         };
         result["bufferBytes"] = buffer;
 
+        long failures = 0;
         var measurement = new Measurement();
-        DirectoryProviderStats stats = new DirectoryProvider(buffer).Enumerate(root, sink, CancellationToken.None);
-        result["metrics"] = measurement.Stop();
-        result["directoriesEnumerated"] = stats.Directories;
-        result["calls"] = stats.Calls;
-        result["entries"] = stats.Entries;
-        result["failures"] = stats.Failures;
+        if (provider == "layout")
+        {
+            uint access = Convert.ToUInt32(o.Get("access", "0x100081"), 16);
+            result["volumeAccess"] = string.Create(CultureInfo.InvariantCulture, $"0x{access:X}");
+            FileLayoutStats layout;
+            try
+            {
+                layout = new FileLayoutProvider(buffer, access, o.Flag("extra")).Enumerate(root, sink, CancellationToken.None);
+            }
+            catch (Exception e) when (e is FileLayoutUnsupportedException or System.ComponentModel.Win32Exception)
+            {
+                result["metrics"] = measurement.Stop();
+                result["error"] = e.Message;
+                result["innerError"] = e.InnerException?.Message ?? string.Empty;
+                Emit(result);
+                return 4;
+            }
+
+            result["metrics"] = measurement.Stop();
+            result["calls"] = layout.Calls;
+            result["layoutFiles"] = layout.Files;
+            result["entries"] = layout.Entries;
+            result["dosAliasesSkipped"] = layout.DosAliasesSkipped;
+            result["metadataSkipped"] = layout.MetadataSkipped;
+            result["filesWithNamedStreams"] = layout.FilesWithNamedStreams;
+            result["namedStreamBytes"] = layout.NamedStreamBytes;
+            result["reparseTagLookups"] = layout.ReparseTagLookups;
+            result["reparseTagFailures"] = layout.ReparseTagFailures;
+            result["bufferGrowths"] = layout.BufferGrowths;
+        }
+        else
+        {
+            DirectoryProviderStats stats = new DirectoryProvider(buffer).Enumerate(root, sink, CancellationToken.None);
+            result["metrics"] = measurement.Stop();
+            result["directoriesEnumerated"] = stats.Directories;
+            result["calls"] = stats.Calls;
+            result["entries"] = stats.Entries;
+            result["failures"] = stats.Failures;
+            failures = stats.Failures;
+        }
 
         if (sink is CountingSink count)
         {
@@ -146,7 +185,122 @@ internal static class Program
         }
 
         Emit(result);
-        return stats.Failures == 0 ? 0 : 3;
+        return failures == 0 ? 0 : 3;
+    }
+
+    /// <summary>Runs the chosen provider into a totals sink. The layout provider always covers the whole volume.</summary>
+    private static AggregationResult Totals(string provider, string root, int buffer)
+    {
+        var sink = new FolderTotalsSink();
+        if (provider == "layout")
+        {
+            new FileLayoutProvider(Math.Max(buffer, FileLayoutProvider.DefaultBufferSize)).Enumerate(root, sink, CancellationToken.None);
+        }
+        else
+        {
+            new DirectoryProvider(buffer).Enumerate(root, sink, CancellationToken.None);
+        }
+
+        return sink.Compute();
+    }
+
+    /// <summary>Gate 2 of SPEC §5.2: both providers over the whole volume, compared directory by directory.</summary>
+    private static int CrossCheck(Options o)
+    {
+        string root = o.Require("root");
+        string backup = EnableBackup(true);
+        Console.WriteLine($"backup privilege: {backup}");
+        AggregationResult directory = Totals("directory", root, 64 * 1024);
+        AggregationResult layout = Totals("layout", root, FileLayoutProvider.DefaultBufferSize);
+        var byPath = layout.Folders.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
+
+        // --summary-only: for real volumes. No path or name is printed or emitted, only counts.
+        bool summaryOnly = o.Flag("summary-only");
+        long directDifferenceBytes = 0;
+        int foldersWithDirectDifference = 0;
+        int foldersWithEntryDifference = 0;
+        foreach (FolderTotal d in directory.Folders)
+        {
+            if (byPath.TryGetValue(d.Path, out FolderTotal l2))
+            {
+                long diff = Math.Abs(checked(d.DirectLogical - l2.DirectLogical));
+                directDifferenceBytes = checked(directDifferenceBytes + diff);
+                foldersWithDirectDifference += diff != 0 ? 1 : 0;
+                foldersWithEntryDifference += d.FileEntries != l2.FileEntries ? 1 : 0;
+            }
+        }
+
+        int same = 0;
+        var differences = new List<Dictionary<string, object>>();
+        foreach (FolderTotal d in directory.Folders)
+        {
+            if (byPath.Remove(d.Path, out FolderTotal l) && l.TotalLogical == d.TotalLogical && l.FileEntries == d.FileEntries)
+            {
+                same++;
+                continue;
+            }
+
+            bool found = l.Path is not null;
+            if (summaryOnly)
+            {
+                differences.Add([]);
+                continue;
+            }
+
+            differences.Add(new Dictionary<string, object>
+            {
+                ["path"] = d.Path,
+                ["directoryProviderTotal"] = d.TotalLogical,
+                ["layoutProviderTotal"] = found ? l.TotalLogical : -1,
+                ["directoryProviderEntries"] = d.FileEntries,
+                ["layoutProviderEntries"] = found ? l.FileEntries : -1,
+            });
+            Console.WriteLine($"  DIFF {(d.Path.Length == 0 ? "(root)" : d.Path)}: directory {d.TotalLogical} / {d.FileEntries} entries, layout {(found ? l.TotalLogical : -1)} / {(found ? l.FileEntries : -1)}");
+        }
+
+        int onlyInLayout = byPath.Count;
+        foreach (FolderTotal l in summaryOnly ? Enumerable.Empty<FolderTotal>() : byPath.Values)
+        {
+            differences.Add(new Dictionary<string, object> { ["path"] = l.Path, ["onlyInLayoutProvider"] = l.TotalLogical });
+            Console.WriteLine($"  ONLY IN LAYOUT {l.Path}: {l.TotalLogical}");
+        }
+
+        long disagreementBytes = 0;
+        foreach (LinkDisagreement d in directory.Disagreements)
+        {
+            disagreementBytes = checked(disagreementBytes + (d.MaxEndOfFile - d.MinEndOfFile));
+            if (summaryOnly)
+            {
+                continue;
+            }
+
+            Console.WriteLine($"  directory provider link disagreement {d.FileId}: {d.Entries} entries, {d.MinEndOfFile}..{d.MaxEndOfFile}");
+        }
+
+        Emit(new Dictionary<string, object>
+        {
+            ["command"] = "crosscheck",
+            ["backupPrivilege"] = backup,
+            ["directoryProviderFolders"] = directory.Folders.Count,
+            ["layoutProviderFolders"] = layout.Folders.Count,
+            ["identical"] = same,
+            ["foldersWithDifferentTotals"] = differences.Count,
+            ["foldersOnlyInLayoutProvider"] = onlyInLayout,
+            ["foldersWithDifferentDirectBytes"] = foldersWithDirectDifference,
+            ["foldersWithDifferentEntryCounts"] = foldersWithEntryDifference,
+            ["sumOfDirectByteDifferences"] = directDifferenceBytes,
+            ["directoryProviderMultiEntryFiles"] = directory.MultiEntryFiles,
+            ["layoutProviderMultiEntryFiles"] = layout.MultiEntryFiles,
+            ["directoryProviderDisagreementSpreadBytes"] = disagreementBytes,
+            ["differences"] = summaryOnly ? (object)"omitted (--summary-only)" : differences,
+            ["directoryProviderFailures"] = directory.Failures.Count,
+            ["layoutProviderOrphans"] = layout.Orphans,
+            ["directoryProviderLinkDisagreements"] = directory.Disagreements.Count,
+            ["layoutProviderLinkDisagreements"] = layout.Disagreements.Count,
+            ["directoryKinds"] = directory.KindCounts.ToDictionary(k => k.Key.ToString(), k => k.Value),
+            ["layoutKinds"] = layout.KindCounts.ToDictionary(k => k.Key.ToString(), k => k.Value),
+        });
+        return differences.Count == 0 ? 0 : 1;
     }
 
     private static int Compare(Options o)
@@ -157,10 +311,27 @@ internal static class Program
         Console.WriteLine($"backup privilege: {backup}");
 
         using JsonDocument expected = JsonDocument.Parse(File.ReadAllText(expectedPath));
-        var sink = new FolderTotalsSink();
-        new DirectoryProvider(o.GetInt("buffer", 64 * 1024)).Enumerate(root, sink, CancellationToken.None);
-        AggregationResult r = sink.Compute();
-        var actual = r.Folders.ToDictionary(f => f.Path, StringComparer.Ordinal);
+        string provider = o.Get("provider", "directory");
+        string subtree = o.Get("subtree", string.Empty);
+        AggregationResult r = Totals(provider, root, o.GetInt("buffer", 64 * 1024));
+
+        // With --subtree, the root of the comparison is that directory below the enumeration root.
+        string Strip(string path) =>
+            subtree.Length == 0 ? path
+            : string.Equals(path, subtree, StringComparison.OrdinalIgnoreCase) ? string.Empty
+            : path.StartsWith(subtree + "\\", StringComparison.OrdinalIgnoreCase) ? path[(subtree.Length + 1)..]
+            : "\u0000outside";
+        var actual = new Dictionary<string, FolderTotal>(StringComparer.Ordinal);
+        foreach (FolderTotal f in r.Folders)
+        {
+            string key = Strip(f.Path);
+            if (!key.StartsWith('\u0000'))
+            {
+                actual[key] = f with { Path = key };
+            }
+        }
+
+        Console.WriteLine($"provider: {provider}{(subtree.Length > 0 ? $", subtree {subtree}" : string.Empty)}");
 
         int matched = 0;
         var mismatches = new List<string>();
@@ -191,7 +362,7 @@ internal static class Program
             }
         }
 
-        foreach (FolderTotal a in r.Folders.Where(f => !seen.Contains(f.Path)))
+        foreach (FolderTotal a in actual.Values.Where(f => !seen.Contains(f.Path)))
         {
             mismatches.Add($"UNEXPECTED {a.Path}: total {a.TotalLogical}");
         }

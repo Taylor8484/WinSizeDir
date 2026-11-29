@@ -137,27 +137,128 @@ Full results are in `docs/benchmarks/2026-11-29-phase0b-vm/`: raw JSON lines, en
 - Larger buffers were slower on this tree, which has small directories.
 - "Guest-cold" means the VHDX was remounted before each run; the host may still have cached the file.
 
+## Step 9: file layout provider (`FSCTL_QUERY_FILE_LAYOUT`)
+
+Written from the structure definitions in `winioctl.h` (Windows SDK 10.0.26100.0) and Microsoft's documentation only. No code from another project was read or adapted.
+
+- **`FileLayoutParser`:** bounds-checks every count, offset and length in the output buffer, rejects any entry whose version is not 1, and caps name and stream chains. A file entry is delivered only when all of its names and streams are valid. It has 11 unit tests, malformed and cyclic buffers included.
+- **`FileLayoutProvider`:**
+  - **Volume handle:** `\\.\X:` opened read-only.
+  - **Request:** names, streams, and streams with no clusters allocated. No extents. Restart on the first call, then repeat until `ERROR_HANDLE_EOF`; the buffer is doubled on `ERROR_INSUFFICIENT_BUFFER`. Any other error throws `FileLayoutUnsupportedException`, so nothing partial is presented as complete.
+  - **Records:** one per name, with the same identities as the directory provider. A 128-bit ID is the 64-bit file reference with zero high bits; the two providers' IDs matched on the fixture.
+  - **Skipped:** DOS-only aliases, the root's own `.` name, and NTFS metadata, meaning records 0 to 15 except the root plus everything under them.
+  - **Size:** the unnamed `$DATA` stream of the file record.
+  - **Reparse tags:** the output has no tag field, so each reparse point is queried with `FileAttributeTagInfo`. Failed lookups are counted.
+
+What the raw output looks like, from `indexing-harness probe` on the fixture [M]:
+
+| Fixture file | Names | `$DATA` streams |
+|---|---|---|
+| `streams\ads.bin` | `ads.bin`, flags 3 | unnamed: EOF 5,000, alloc 8,192, identifier empty; named: EOF 7,000, identifier `:extra:$DATA` |
+| `shortnames\Long File…` | `LONGFI~1.BIN` flags 2 (DOS only), long name flags 1 (primary) | EOF 1,500 |
+| `links\same\orig.bin` | four names, each with its own parent: `orig.bin` flags 3, `link1.bin`, `link2.bin` and `denied\link3.bin` flags 0 | EOF 4,096 |
+| `resident\tiny.txt` | one | EOF 100, alloc 104, flags 0xC (resident, no clusters) |
+| `sparse\sparse.bin` | one | EOF 10,485,760, alloc 65,536 (4 KiB written) |
+| `compressed\comp.bin` | one | EOF 1,048,576, alloc 65,536 |
+| `reparse\s.bin` | one | EOF 0; also a `$REPARSE_POINT` stream (type 0xC0) |
+
+Every call on the fixture volume returned its output in one buffer. Each file also lists `$STANDARD_INFORMATION` and `$FILE_NAME` attributes; the provider ignores them.
+
+### Gate 2: totals
+
+- **Fixture through the layout provider:** `compare --root R:\ --provider layout --subtree fx` matched 24 of 24 directories [M].
+- **Both providers over the whole fixture volume** (`crosscheck --root R:\`): 26 of 30 folders identical [M].
+  - **The other four** are the step 7 staleness folder and its ancestors, differing by exactly 3,740 bytes. The directory provider reports the stale entry for `a\f.bin` (3,750); the layout provider reports the file record (10), which is correct. The directory provider's own disagreement check flagged that file.
+  - **Explained, not a defect.** Every difference comes from stale directory-entry sizes, a case where the layout provider is the more correct of the two.
+- **Hard links are complete.** The layout output lists the link under the SYSTEM-only directory with its parent, which `FindFirstFileNameW` could not (step 6) [M].
+
+### Gate 1: access, privileges and service context
+
+| Run | Result |
+|---|---|
+| Volume access `FILE_READ_DATA \| FILE_READ_ATTRIBUTES \| SYNCHRONIZE` | works [M] |
+| `FILE_READ_DATA \| SYNCHRONIZE` | works: this is the minimum found [M] |
+| `FILE_READ_ATTRIBUTES \| SYNCHRONIZE` | fails, error 1 (`ERROR_INVALID_FUNCTION`) [M] |
+| No access rights | fails, error 1 [M] |
+| Elevated administrator, `SeBackupPrivilege` and `SeManageVolumePrivilege` both disabled | works, same entries as with backup enabled, on the fixture and on the guest's `C:` [M] |
+| Not elevated, guest `C:` | opening `\\.\C:` for `FILE_READ_DATA` is denied (error 5) [M] |
+| Not elevated, fixture VHDX volumes | **works, full listing including names under the SYSTEM-only directory** [M]. The VHDX volumes grant read access to the volume device more widely than the guest's normal system volume does, which refuses it. Test conclusions about privilege must be drawn on a normal fixed volume, not on an attached VHDX [A, cause of the different volume security not investigated] |
+| LocalSystem, through a one-off scheduled task (deleted afterwards) | works on the fixture and on the guest's `C:` without backup privilege; the fixture comparison matched 24 of 24 [M] |
+| ARM64, Windows 10 | not run |
+
+- **Privileges.** `SeManageVolumePrivilege` is not needed, and backup privilege is not needed for the query itself. Backup privilege is only used for the per-file reparse tag lookups and the directory provider.
+- **Security consequence [A].** Anyone who can open the volume device for `FILE_READ_DATA` can list every name on it, whatever the directory ACLs say. On a normal fixed volume that means administrators only, which matches the threat model's assumption that the indexer is privileged. On VHDX volumes attached by a user it may mean that user. This is a Windows property, not something the project adds, but it belongs in the ADR-008 threat model.
+
+### Guest system volume (counts only)
+
+The guest's own `C:` is not the host, and the brief's restriction applies to the host's volumes. It was read only after the fixture comparison passed, and only counts were recorded; no names were printed or saved.
+
+- Both providers saw 545,464 entries (elevated, one run each, cache state not controlled).
+- The layout provider took 1.6 s with backup enabled; the directory provider took 5.7 s.
+- These single runs are not a benchmark; see gate 3.
+
+### Gate 3: speed
+
+Full results are in `docs/benchmarks/2026-11-29-phase0b-layout-vm/`. Whole volume `S:\` (1,040,204 entries); medians of 5 runs [M]:
+
+| | Warm | Guest-cold |
+|---|---|---|
+| Layout provider, 1 MiB buffer | 2.74 s | 3.53 s |
+| Directory provider, 64 KiB buffer | 1.21 s | 7.79 s |
+
+- The layout provider is 2.3 times slower warm and 2.2 times faster guest-cold.
+- Its time is CPU time, warm and cold.
+- Buffer size from 64 KiB to 4 MiB did not matter.
+- Both providers' totals were identical: 749,495,068 bytes.
+- Gate 3 is **not shown to be met**: this is not NVMe, and host caching was not controlled.
+
+### Re-query by file reference
+
+`indexing-harness requery --root <volume>` uses the file-reference filter (`QUERY_FILE_LAYOUT_FILTER_TYPE_FILEID`, one inclusive range per file, holding the full 64-bit reference, sequence number included).
+
+- **Link sets.** On the fixture, `orig.bin` came back with all 4 names and parents, including the one under the SYSTEM-only directory, the same as the full scan. The two-name staleness file also came back complete. This is the complete, ID-based link-set re-query that `FindFirstFileNameW` could not provide (step 6) [M].
+- **Speed.** Warm, on the 1,000,000-file volume, files spread evenly over the MFT, medians of 5 [M]. Every request returned exactly the files asked for.
+
+| Files | Median | Per file |
+|---|---|---|
+| 1 | 0.27 ms | 266 µs |
+| 10 | 0.37 ms | 37 µs |
+| 100 | 1.03 ms | 10 µs |
+| 1,000 | 9.8 ms | 10 µs |
+| 5,000 | 74 ms | 15 µs |
+
+### Guest system volume: providers compared (counts only)
+
+`crosscheck --root C:\ --summary-only` and `filecheck --root C:\` print and save no path or name [M]:
+
+- **Folders:** 44,911 in both providers, 44,843 identical. 68 differ in totals, caused by 23 folders whose own bytes differ. Entry counts are identical everywhere. No failures, no orphans.
+- **Hard links:** 35,253 files have more than one name, in both providers. Within the directory provider, the entries of each multi-link file agreed with each other, so on this volume no hard-linked file was stale against its other names.
+- **Size differences:** 29 files, 32,132,290 bytes in total. All are single-link with no reparse point, and in every one the directory entry is **smaller** than the file record, which equals the layout value. These are files being written on a live system [A, which files was deliberately not recorded]. The directory provider would undercount them until the journal's close records trigger a re-query.
+- **Reparse points:** 223 files have the reparse attribute in the file layout output but not in the directory entry, and the per-file tag query returns tag 0 for them. That is consistent with the `Wof` filter driver (present in this guest) hiding its reparse points from ordinary file APIs, as the assessment cited from wimlib [I]. Their logical sizes agree between the providers, so totals are unaffected.
+  - Because the tag reads as 0, the layout provider classifies these files as "other reparse point" and counts their logical size. That is the right total, but the wrong classification.
+  - A tag source that sees through the filter, such as `$Extend\$Reparse`, was not tested [P].
+
 ## Open points from steps 1 to 8
 
 - Not in the fixture yet: volume mount point, cloud placeholder, other reparse tags (deduplication, WOF), a directory with 500,000 entries, a moved directory during the walk, and churn during enumeration.
 - Whether names after an inaccessible link are also lost by `FindNextFileNameW`.
 - Whether `FileHardLinkInformation` gives complete link sets under `denied`.
 - Open-handle staleness without a flush.
-- File layout provider (step 9): not started.
+- File layout provider (step 9): built and run; see above. Still open: ARM64, Windows 10, physical NVMe and HDD, reparse tags hidden by the `Wof` filter, transacted or deleting files, and the per-file USN (extra info was not requested).
 - Benchmarks on the reference hardware (physical NVMe), a device-cold run, a real Windows system volume, a 5 to 10 million object volume, SATA SSD and HDD: not run. A run on host hardware needs separate approval (decision of 2026-11-29).
 
 ## Assessment open questions (`Initial NTFS Indexing Architecture Assessment.md`, "Open questions for the proof of concept")
 
 | Question | Answer from this session |
 |---|---|
-| Does option 4 need `SeManageVolumePrivilege`, and the minimum access mask? | Not tested (step 9 not started) |
+| Does option 4 need `SeManageVolumePrivilege`, and the minimum access mask? | **No.** It works with `SeManageVolumePrivilege` and `SeBackupPrivilege` disabled, from an elevated administrator and from LocalSystem. Minimum volume access found: `FILE_READ_DATA \| SYNCHRONIZE`; without `FILE_READ_DATA` it fails with error 1 [M] |
 | Does option 4 work from an ARM64 process? | Not tested; no ARM64 hardware |
-| Does option 4's `AllocationSize` reflect real clusters for sparse, compressed and WOF files? | Not tested for option 4. For option 2, the directory-entry allocation of the sparse and compressed fixture files is in the `totals` output; it was not checked against a reference |
-| Cheapest source of reparse tags? | For option 2 the question does not arise: `FILE_ID_EXTD_DIR_INFO` carries the tag [M, the fixture's junction, directory link and file link were classified correctly]. For option 4, not tested |
-| Is option 4's per-file USN reliable enough to skip re-queries? | Not tested |
-| How fast is a file-reference-filtered query for scattered files? | Not tested |
+| Does option 4's `AllocationSize` reflect real clusters for sparse, compressed and WOF files? | Sparse: 65,536 bytes for a 10 MiB file with 4 KiB written. Compressed: 65,536 bytes for 1 MiB of repeated bytes. Both are plausible values for the actual allocation, but neither was checked against an independent reference. Resident: the attribute size (104 for 100 bytes), not 0. WOF: not tested [M] |
+| Cheapest source of reparse tags? | For option 2 the question does not arise: `FILE_ID_EXTD_DIR_INFO` carries the tag [M, the fixture's junction, directory link and file link were classified correctly]. For option 4, the output has no tag, so each reparse file is queried individually (`FileAttributeTagInfo`). That query returns tag 0 for files whose reparse point the `Wof` filter hides (223 on the guest system volume). The reparse index was not tested [M] |
+| Is option 4's per-file USN reliable enough to skip re-queries? | Not tested (extra info not requested) |
+| How fast is a file-reference-filtered query for scattered files? | Warm, 1,000,000-file volume: 9.8 ms for 1,000 files, 74 ms for 5,000 (10–15 µs per file); every requested file returned with its complete link set [M] |
 | Does option 4 return consistent records for transacted or deleting files? | Not tested |
-| How stale are directory-entry sizes in practice? | On the fixture: a hard-linked file's other names keep their old size indefinitely after a write through one name (step 7) [M]. On a real system volume: not tested |
+| How stale are directory-entry sizes in practice? | Fixture: a hard-linked file's other names stay stale indefinitely (step 7). Guest system volume, at one moment: 29 single-link files (32 MB) had directory entries smaller than their file record; no multi-link file disagreed with itself [M] |
 | Does `FSCTL_ENUM_USN_DATA` return one name or all names? | Not tested (option rejected; low priority) |
 | Does the hard-link change record identify the affected parent? | Not tested (journal reading is Phase 2) |
 | .NET service working set at idle? | Not tested (no service yet). The enumeration harness peaked at 31–38 MB working set with a null or counting sink [M] |

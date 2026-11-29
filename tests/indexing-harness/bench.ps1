@@ -24,7 +24,13 @@ param(
 
     [string] $Letter = 'S',
 
-    [string] $Label = 'FSBENCH'
+    [string] $Label = 'FSBENCH',
+
+    # 'directory': the directory-provider set run first. 'layout': the file layout provider
+    # against the directory provider and the baseline, all over the whole volume (-Root must
+    # then be a volume root such as S:\).
+    [ValidateSet('directory', 'layout')]
+    [string] $Set = 'directory'
 )
 
 Set-StrictMode -Version Latest
@@ -52,6 +58,17 @@ $Configs = @(
     @{ Name = 'directory-totals-64KiB'; Args = @('--provider', 'directory', '--sink', 'totals', '--buffer', '65536'); Cold = $false }
     @{ Name = 'dotnet-baseline'; Args = @('--provider', 'dotnet'); Cold = $true }
 )
+if ($Set -eq 'layout') {
+    $Configs = @(
+        @{ Name = 'layout-null-64KiB'; Args = @('--provider', 'layout', '--sink', 'null', '--buffer', '65536'); Cold = $false }
+        @{ Name = 'layout-null-1MiB'; Args = @('--provider', 'layout', '--sink', 'null', '--buffer', '1048576'); Cold = $true }
+        @{ Name = 'layout-null-4MiB'; Args = @('--provider', 'layout', '--sink', 'null', '--buffer', '4194304'); Cold = $true }
+        @{ Name = 'layout-totals-1MiB'; Args = @('--provider', 'layout', '--sink', 'totals', '--buffer', '1048576'); Cold = $false }
+        @{ Name = 'directory-null-64KiB'; Args = @('--provider', 'directory', '--sink', 'null', '--buffer', '65536'); Cold = $true }
+        @{ Name = 'directory-totals-64KiB'; Args = @('--provider', 'directory', '--sink', 'totals', '--buffer', '65536'); Cold = $false }
+        @{ Name = 'dotnet-baseline'; Args = @('--provider', 'dotnet'); Cold = $true }
+    )
+}
 
 function Invoke-Run([hashtable] $config, [string] $mode, [int] $index, [bool] $record) {
     $line = & $Harness enumerate --root $Root --label $config.Name @($config.Args) | Select-Object -Last 1

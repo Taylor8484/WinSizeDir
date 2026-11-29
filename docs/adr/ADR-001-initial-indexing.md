@@ -1,7 +1,7 @@
 # ADR-001: Initial NTFS indexing mechanism
 
-**Status:** Proposed (direction agreed; directory provider built and measured in a virtual machine; accelerator not yet built)  
-**Last updated:** 2026-11-29  
+**Status:** Proposed (direction agreed; both providers built and measured in a virtual machine; the choice between the options below is the maintainer's)  
+**Last updated:** 2026-11-29 (after step 9)  
 **Specification:** docs/spec/indexing.md (§5), docs/spec/accounting.md (§6), docs/spec/performance.md (§12)  
 **Research notes:** docs/research/indexing-harness-notes.md · **Raw results:** docs/benchmarks/2026-11-29-phase0b-vm/
 
@@ -24,13 +24,40 @@ The service needs, for every object on a fixed local NTFS volume: file identity,
 | 1 | .NET `FileSystemEnumerable` | Benchmark baseline only | No file IDs, allocated sizes or reparse tags [D]. Measured 1.03 s warm and 7.28 s guest-cold for 1.04 million entries; it also skips inaccessible directories silently [M] |
 | 2 | `GetFileInformationByHandleEx(FileIdExtdDirectoryInfo)` | **Built.** Supported fallback and candidate sole provider | Fixture totals exact; 1.25 s warm, 7.97 s guest-cold for 1.04 million entries [M]; details below |
 | 3 | `FSCTL_ENUM_USN_DATA` | Rejected for indexing | No size fields [D] (assessment) |
-| 4 | `FSCTL_QUERY_FILE_LAYOUT` | Gated accelerator; **not built** | Driver-kit documentation and wimlib use [D, I] (assessment). Step 9 of the brief not started |
+| 4 | `FSCTL_QUERY_FILE_LAYOUT` | **Built** (step 9). Candidate primary provider and re-query | Fixture totals exact; complete link sets; sizes from the file record. 2.74 s warm, 3.53 s guest-cold on the whole 1.04-million-entry volume, against 1.21 s and 7.79 s for option 2 [M]. Documented for drivers only [D] |
 | 5 | `FSCTL_GET_NTFS_FILE_RECORD` | Rejected for version 1 | One record per call, needs an attribute parser [D, A] (assessment) |
 | 6 | Raw MFT | Rejected for version 1 | Parser, security and maintenance cost (assessment) |
 
 ## Decision / recommendation
 
-**No decision is taken here.** Recommendation for the maintainer:
+**No decision is taken here.** Revision of 2026-11-29, after step 9. This replaces the earlier recommendation, which is kept below as superseded.
+
+### What step 9 changed
+
+- **Totals.** Option 4 gave exact totals on the fixture. On every volume measured, it agreed with option 2 wherever option 2's directory entries were current [M].
+- **Stale sizes.** Option 4 was right wherever option 2 was stale [M]:
+  - the hard-link case from step 7;
+  - 29 single-link files (32 MB) being written on the guest's live system volume.
+- **Link sets.** Option 4 lists every name of a file with its parent, including names under directories only SYSTEM can list. Its file-reference filter re-reads scattered files in 10–15 µs each, with complete link sets [M]. That closes the re-query gap left by `FindFirstFileNameW`.
+- **Speed.** Option 4 is not faster in a way the speed gate accepts. It was 2.2 times faster guest-cold and 2.3 times slower warm, in a VM, not on NVMe [M].
+- **Privileges.** Option 4 needs no privilege beyond elevation (or LocalSystem). The minimum volume access is `FILE_READ_DATA` [M].
+
+### Options for the maintainer
+
+| | Option | For | Against |
+|---|---|---|---|
+| A | Option 4 as the primary provider, for both the initial build and re-query. Option 2 as the fallback when the query is unsupported, and as the test oracle | One mechanism for build and re-query, so the same semantics. Current sizes and complete link sets from the start. Faster when the cache is cold | The primary path depends on an interface documented only for drivers. Slower warm. Gate 3 as written (speed) is not met; accepting A means accepting correctness as the reason instead |
+| B | Option 2 for the initial walk. Option 4's file-reference re-query for every file with more than one entry, and for every file the journal names. Fall back to `OpenFileById` + `FileStandardInfo` when the query is unsupported | Initial walk on the documented API. Hard-link correction is cheap: 35,253 multi-link files on the guest system volume, about 0.5 s at the measured rate [E] | Two mechanisms to keep consistent. Single-link files being written stay stale until their journal close record arrives. Still depends on option 4 for complete link sets |
+| C | Option 2 alone. Correct multi-link entries with one `OpenFileById` + `FileStandardInfo` per file. Get link sets from `NtQueryInformationFile(FileHardLinkInformation)` | No driver-kit interface at all | `FileHardLinkInformation` is untested [P]. Per-file opens cost 45 µs or more each [I]. Two native calls per multi-link file |
+
+**Recommendation: A**, with option 2 kept as both fallback and oracle.
+
+- **Why A.** Correctness is the stronger argument: current sizes, complete link sets and visibility of WOF-hidden reparse points. One mechanism serving both the initial build and re-query removes a class of disagreement between the two.
+- **Speed is not the reason.** A's warm time (2.7 s per million entries in this guest) is well inside the §12 target, and its cold time is better.
+- **What accepting A changes.** It reinterprets gate 3. The gate was written as a speed test; accepting A means accepting a correctness-based case for the accelerator. That is a change to SPEC §5.2's gate, and it is the maintainer's decision.
+- **The fallback.** If the query is unavailable, A falls back to C, not B.
+
+### Earlier recommendation (2026-11-29, before step 9; superseded)
 
 1. **Keep the directory provider (option 2) as the baseline provider. Treat it as the likely sole provider unless option 4 clears its gates.**
    - It produced exact per-directory totals on a fixture covering hard links, junctions, symbolic links, sparse, compressed and resident files, a named stream, DOS short names, a path over 400 characters and an access-denied directory [M].
@@ -61,14 +88,18 @@ What changed since the previous revision: this record had no measurements. Recom
 - **Large tree.** 1,000,000 files in 40,200 directories. The provider's root total equals the generator's sum, 749,494,980 bytes [M].
 - **Timings.** Medians of 5 runs, spread under 3 % for every configuration [M]. Guest-cold means a VHDX remount before each run; host caching of the VHDX file was not controlled.
 - **Staleness and link enumeration.** Tables are in the research notes, steps 6 and 7 [M].
-- **Unit tests.** 22 tests of parsing (malformed buffers included), rules and aggregation [M].
+- **Unit tests.** 33 tests of parsing for both providers (malformed and cyclic buffers included), rules and aggregation [M].
+- **Step 9 runs.** Probe output, gate 1 access and privilege runs, the LocalSystem run (through a one-off scheduled task, deleted afterwards), gate 2 crosschecks, re-query timings, and the guest system volume comparison (counts only, no names recorded) are in the research notes, "Step 9" [M]. Raw benchmark output is in `docs/benchmarks/2026-11-29-phase0b-layout-vm/`.
+- **Volume security on VHDX.** On attached VHDX volumes, a non-elevated process could open the volume for `FILE_READ_DATA` and list every name, including names under SYSTEM-only directories. On the guest's normal system volume the same open was denied (error 5) [M]. Privilege conclusions are drawn from the system volume.
 
 ## Known limitations
 
 - All measurements are from one virtual machine. Nothing ran on physical NVMe, SATA SSD or HDD, on a real Windows system volume, or on 5 to 10 million objects.
 - The benchmark tree has small directories, no hard links and no reparse points.
 - The fixture lacks a volume mount point, cloud placeholders, other reparse tags (deduplication, WOF), a 500,000-entry directory, and churn during enumeration.
-- Option 4 was not built, so its three gates are **not run**.
+- Option 4 was tested on x64, one Windows build, in a VM. ARM64, Windows 10, physical NVMe and HDD are not run.
+- Reparse points hidden by the `Wof` filter come back with tag 0 from the per-file tag query, so option 4 classifies them as "other reparse point". Their logical size is counted correctly, but the classification is wrong. A tag source that sees them has not been tested [P].
+- Option 4's extra info (per-file USN) was not requested or tested.
 
 ## Compatibility, security and licensing impact
 
@@ -79,9 +110,12 @@ What changed since the previous revision: this record had no measurements. Recom
 ## Acceptance gates
 
 1. Fixture comparison exact, with explicit failure without backup privilege: **met for option 2** [M].
-2. Link-set re-query that is complete or explicitly incomplete: **not met** by `FindFirstFileNameW` (explicitly incomplete only); an alternative is to be tested [P].
-3. Stale multi-link entries corrected before totals are published: designed, not implemented [P].
-4. Option 4 gates of §5.2 (service context, totals equal to option 2, at least 2 times faster cold on NVMe or 5 times on HDD): **not run**.
+2. Link-set re-query that is complete or explicitly incomplete: **met by option 4's file-reference filter** [M]. Not met by `FindFirstFileNameW`, which is only explicitly incomplete.
+3. Stale entries corrected before totals are published: inherent in option A. Designed, not implemented, for option B [P].
+4. Option 4 gates of §5.2:
+   - **Gate 1, service context and read-only access:** met on x64 and one build, as an elevated administrator and as LocalSystem [M]. ARM64 and Windows 10 are not run.
+   - **Gate 2, totals equal to option 2:** met. Every difference is explained by option 2's stale entries [M].
+   - **Gate 3, speed:** not shown to be met: 2.2 times faster guest-cold in a VM, 2.3 times slower warm.
 5. Performance against §12 on the reference system: **not run** (virtual-machine results only).
 
 ## Rollback or revisit conditions

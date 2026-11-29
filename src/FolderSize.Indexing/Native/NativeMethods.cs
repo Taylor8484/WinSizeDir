@@ -104,6 +104,31 @@ internal static partial class NativeMethods
     internal static unsafe partial bool GetFileInformationByHandleEx(
         SafeFileHandle file, int fileInformationClass, void* buffer, uint bufferSize);
 
+    // FSCTL_QUERY_FILE_LAYOUT = CTL_CODE(FILE_DEVICE_FILE_SYSTEM (9), 157, METHOD_NEITHER (3), FILE_ANY_ACCESS (0)) (winioctl.h).
+    internal const uint FsctlQueryFileLayout = (9u << 16) | (157u << 2) | 3u;
+    internal const uint QueryFileLayoutRestart = 0x1;
+    internal const uint QueryFileLayoutIncludeNames = 0x2;
+    internal const uint QueryFileLayoutIncludeStreams = 0x4;
+    internal const uint QueryFileLayoutIncludeExtraInfo = 0x10;
+    internal const uint QueryFileLayoutIncludeStreamsWithNoClustersAllocated = 0x20;
+    internal const uint FileReadData = 0x0001;
+    internal const int ErrorInsufficientBuffer = 122;
+    internal const int FileAttributeTagInfo = 9;
+
+    /// <summary><c>FILE_ATTRIBUTE_TAG_INFO</c>.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FileAttributeTagInfoData
+    {
+        public uint FileAttributes;
+        public uint ReparseTag;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static unsafe partial bool DeviceIoControl(
+        SafeFileHandle device, uint ioControlCode, void* inBuffer, uint inBufferSize, void* outBuffer, uint outBufferSize,
+        out uint bytesReturned, IntPtr overlapped);
+
     internal const int ErrorMoreData = 234;
     internal const int ErrorHandleEof = 38;
     internal const uint FileNameNormalized = 0x0;
