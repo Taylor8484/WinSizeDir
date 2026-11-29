@@ -312,4 +312,13 @@ TEST_CASE(SpikeFixtureHasRealZeroAndOmitsUnlisted)
     CHECK(huge.bytes > 0xFFFFFFFFULL);
     const auto outside = backend.Query(*NormaliseKey(L"C:\\Windows"), nullptr);
     CHECK(outside.status == BackendStatus::NoValue);
+    const auto first = backend.Query(*NormaliseKey(L"C:\\FolderSizeSpike\\Many\\D0001"), nullptr);
+    CHECK(first.status == BackendStatus::Value);
+    CHECK_EQ(first.bytes, 1000ULL);
+    const auto last = backend.Query(*NormaliseKey(L"c:\\foldersizespike\\many\\d2000"), nullptr);
+    CHECK(last.status == BackendStatus::Value);
+    CHECK_EQ(last.bytes, 2'000'000ULL);
+    const auto beyond = backend.Query(*NormaliseKey(L"C:\\FolderSizeSpike\\Many\\D2001"), nullptr);
+    CHECK(beyond.status == BackendStatus::NoValue);
+    CHECK_EQ(SpikeFixtureTable().size(), 5U + kSpikeManyCount);
 }

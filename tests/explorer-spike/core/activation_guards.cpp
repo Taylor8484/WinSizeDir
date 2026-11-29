@@ -83,6 +83,10 @@ bool ApplySetting(std::string_view key, std::string_view value, SpikeConfig& con
     {
         return ParseBool(value, config.refresh);
     }
+    if (key == "serve")
+    {
+        return ParseBool(value, config.serve);
+    }
     if (key == "backend")
     {
         if (value == "immediate")

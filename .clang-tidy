@@ -36,7 +36,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -readability-magic-numbers
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*[\\/]tests[\\/]explorer-spike[\\/](core|core-tests)[\\/].*'
+HeaderFilterRegex: '.*[\\/]tests[\\/]explorer-spike[\\/](core|core-tests|adapter)[\\/].*'
 FormatStyle: file
 CheckOptions:
   - key: readability-implicit-bool-conversion.AllowPointerConditions

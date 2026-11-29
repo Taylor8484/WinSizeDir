@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Host-buildable Explorer spike projects. There is no adapter project. -->
+<!-- Explorer spike projects. The adapter DLL builds anywhere but is loaded only inside the virtual machine. -->
 <Solution>
   <Configurations>
     <BuildType Name="Debug" />
@@ -7,6 +7,7 @@
     <Platform Name="x64" />
   </Configurations>
   <Project Path="core/core.vcxproj" />
+  <Project Path="adapter/adapter.vcxproj" />
   <Project Path="core-tests/core-tests.vcxproj" />
   <Project Path="third_party/detours-lib.vcxproj" />
 </Solution>

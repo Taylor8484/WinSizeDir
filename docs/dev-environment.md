@@ -9,7 +9,11 @@ The host is the maintainer's everyday machine, used for development and for gami
 - Machine: maintainer's physical PC, Windows 11 Pro x64
 - Windows version: 26H2
 - OS build: 26300.10075 (registry `CurrentBuild.UBR`; `BuildLabEx` reports `26100.1.amd64fre.ge_release.240331-1435`)
-- Insider enrolment: no selection key found; _not confirmed_ from Settings
+- Insider enrolment: none found. The build comes from public packages installed by hand on 2026-11-28:
+  - KB5121794, the enablement package for the retail 26H2 release
+  - KB5132057, the optional preview cumulative update of 2026-11-19 (OS builds 26300.10075 and 26200.10075), with KB5043080 as its checkpoint prerequisite
+  - This is a public but optional preview build. Machines that take only the monthly security updates are on a different `windows.storage.dll` until that content reaches them
+  - 24H2, 25H2 and 26H2 share one servicing base, which is consistent with the shell modules carrying 26100 version numbers on a 26300 build
 - CPU: AMD Ryzen 7 5700X, 8 cores / 16 threads
 - Memory: 32 GB
 - Volumes: `C:` NTFS fixed, 931 GB (170 GB free at time of recording); `D:` NTFS fixed, 1 GB, full
@@ -41,15 +45,32 @@ These values change with Windows updates. Re-record them whenever they are used 
 | Reading system binaries and public symbols (no process attach) | Yes | Yes |
 | Registering a shell extension, loading any project DLL into Explorer, restarting Explorer | **Never** | Yes, after a checkpoint |
 | Attaching a debugger to Explorer | **Never** | Yes |
-| Elevated indexing harness against synthetic VHDX volumes | Maintainer decision pending | Yes |
+| Elevated indexing harness against synthetic VHDX volumes | No (maintainer, 2026-11-29); a later host benchmark needs separate approval | Yes |
 | Any run alongside a protected game | **Never** | **Never** |
 
 ## Virtual machine for Explorer experiments
 
-- Status: _not yet created_
-- OS build inside the virtual machine: _not yet recorded_
-- `windows.storage.dll` version and SHA-256 inside the virtual machine: _not yet recorded_. Results apply only to the module identity tested; note whether it matches the host table above
-- No anti-cheat software or games are installed in the virtual machine
+- Status: created 2026-11-29; recorded the same day from a non-elevated session inside the guest. Preparation is incomplete, see "Not yet in place" below
+- Hyper-V Generation 2 guest (`Win32_ComputerSystem.Model` is `Virtual Machine`), 8 virtual processors, 100 GB disk, Windows 11 Pro x64 26H2
+- Memory: about 3.6 GB visible to the guest at the time of recording, 0.9 GB free; the plan calls for 8 GB or more
+- OS build inside the virtual machine: 26300.9457 (registry `CurrentBuild.UBR`). Installed updates listed by `Get-HotFix`: KB5121794, KB5124007, KB5126052, KB5129195, KB5135000. No restart pending
+- The guest's module identity **does not match the host**. The maintainer decided on 2026-11-29 to start with this identity; results apply to it only
+
+| Module | File version (`FileVersionRaw`) | SHA-256 |
+|---|---|---|
+| `C:\Windows\System32\windows.storage.dll` | 10.0.26100.9444 | `CF4793B9E7570F1C6621515D634E2FEE115B51F6009A19E0D1A5D24CEFB55703` |
+| `C:\Windows\explorer.exe` | 10.0.26100.9444 | `87811A107EED62900B230C49A252170D6A7307E94A08307CE972F9B9B8155D54` |
+| `shell32.dll` | 10.0.26100.9278 | `57231C16611C536A5905395858AF37120BCE730092786238B1A9DFAB0DB7AFAC` |
+| `ExplorerFrame.dll` | 10.0.26100.9278 | `D19F66B2E85E1C444ADF3F663D5B342408DB0D2AFA4EA614CDCCB3359F15778A` |
+| `propsys.dll` | 7.0.26100.9278 | `78911871779F2231F59E5705CF4AD1746C25EA2B7A0B0D64EC91723A209A465D` |
+
+- Read versions with `VersionInfo.FileVersionRaw`. The `FileVersion` string of `windows.storage.dll` in this guest reads 10.0.26100.9278 while `FileVersionRaw` reads 10.0.26100.9444
+- Modules in one installation carry different revisions, so compatibility data is keyed per module
+- Security state: Defender real-time protection and tamper protection on. Virtualization-based security and Memory Integrity are **not running** in the guest (they are on the host). Secure Boot and the virtual TPM are _not confirmed_ (queries need elevation)
+- Put in place later on 2026-11-29: the build toolchain and PowerShell 7 (the spike builds, tests and lints in the guest); Windows Update paused until 2027-01-01; the `LocalDumps\explorer.exe` crash-dump key (full dumps to `C:\CrashDumps\explorer`, at most 5); a Git remote
+- Still not in place: standard user accounts (the only account is an administrator); a checkpoint (the maintainer waived it for the Phase 0A runs)
+- User Account Control is set to "never notify" (`ConsentPromptBehaviorAdmin=0`, `EnableLUA=1`), a change from the security defaults. The maintainer keeps it that way because the virtual machine is used only for this project (decision, 2026-11-29). Elevated commands therefore run without a prompt; results that depend on UAC prompting are not representative
+- No anti-cheat software or games are installed in the virtual machine (checked: installed programs, the Vanguard services and driver, modules loaded in Explorer)
 - A checkpoint must exist before any hook is loaded. Revert to it after each experiment session.
 - Explorer hooks are never loaded on the host.
 

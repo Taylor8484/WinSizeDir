@@ -1,6 +1,6 @@
 # ADR-002: Native Explorer integration mechanism
 
-**Status:** Proposed. The mechanism is undecided: no mechanism, load point or build-recognition option is selected. Hooking an undocumented Explorer function was approved in principle by the maintainer on 2026-11-28.  
+**Status:** Accepted by the maintainer on 2026-11-29: "Accepted for now but will revisit if needed." What is accepted is the recommendation below: the `CFSFolder::_GetSize` hook with its copy-operation guards, an icon overlay identifier as the load point with the DLL refusing to load outside `%WINDIR%\explorer.exe`, and `SHCNE_UPDATEITEM` refresh. Build recognition is unchanged by this acceptance: option C remains the agreed direction with its open details. Anti-cheat compatibility (ADR-009) is unverified; the maintainer will ask Riot. Hooking an undocumented Explorer function was approved in principle by the maintainer on 2026-11-28.  
 **Last updated:** 2026-11-29  
 **Specification:** docs/spec/explorer-integration.md (§8)  
 **Research notes:** docs/research/explorer-spike-notes.md
@@ -16,7 +16,7 @@ Evidence labels follow the decision-record convention:
 | **[E]** | Estimate |
 | **[P]** | Needs a proof of concept |
 
-**No runtime behaviour of Explorer has been observed in this project.** Every statement about what Explorer does is either [D] or [I], and is **not run** here.
+**Runtime behaviour of Explorer has been observed for one module identity only:** `windows.storage.dll` 10.0.26100.9444 in a Hyper-V guest (section "Virtual machine, Session 2: runtime evidence"). Statements marked [M] about what Explorer does apply to that identity and to nothing else. Everything else about Explorer's behaviour is [D] or [I] and is **not run** here.
 
 ## Context
 
@@ -46,10 +46,10 @@ Maintainer decisions that apply, quoted from `docs/decisions-log.md`:
 |---|---|---|---|
 | 1 | `IColumnProvider` column handler | Support "has been removed as of Windows Vista" [D] ([IColumnProvider](https://learn.microsoft.com/en-us/windows/win32/api/shlobj/nn-shlobj-icolumnprovider)) | Documented as not applicable |
 | 2a | Property handler registered by file extension (`PropertySystem\PropertyHandlers\.<ext>`) | Handlers "are always associated with specific file types" [D] ([Initializing Property Handlers](https://learn.microsoft.com/en-us/windows/win32/properties/building-property-handlers-property-handlers)). Registration is keyed by extension [D] ([Registering and Distributing Property Handlers](https://learn.microsoft.com/en-us/windows/win32/properties/prophand-reg-dist)) | Documented as not applicable to folders |
-| 2b | Property handler on the `Directory` object type (`Directory\ShellEx\PropertyHandler`) | Listed handler subkey "Metadata, IPropertyStore, PropertyHandler", but `Directory` is not documented as accepting it [D] ([handlers](https://learn.microsoft.com/en-us/windows/win32/shell/handlers)). `System.Size` is `IsInnate = true`, "provided by the file system" [D] ([System.Size](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-size), [typeInfo](https://learn.microsoft.com/en-us/windows/win32/properties/propdesc-schema-typeinfo)). DirSize registers here, and also hooks, which suggests the handler alone was not enough for it [I] | **Plausible; needs a VM test** [P] |
+| 2b | Property handler on the `Directory` object type (`Directory\ShellEx\PropertyHandler`) | Listed handler subkey "Metadata, IPropertyStore, PropertyHandler", but `Directory` is not documented as accepting it [D] ([handlers](https://learn.microsoft.com/en-us/windows/win32/shell/handlers)). `System.Size` is `IsInnate = true`, "provided by the file system" [D] ([System.Size](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-size), [typeInfo](https://learn.microsoft.com/en-us/windows/win32/properties/propdesc-schema-typeinfo)). DirSize registers here, and also hooks, which suggests the handler alone was not enough for it [I]. **Run R1: fail.** Registered at `HKLM\SOFTWARE\Classes\Directory\ShellEx\PropertyHandler`, the handler was never instantiated by Explorer for folders in a Details view, and the Size cells stayed blank [M] | **Did not work as registered** on the tested identity |
 | 3 | `IShellFolder2`, `IColumnManager`, `.propdesc` schema, cloud provider properties | Respectively: a namespace-extension interface; column-set management only; property descriptions only; custom properties for sync-root items only [D] (links in the research notes) | Documented as not applicable |
-| 4 | Narrow property-store interception, at an implementation of `IPropertyStore::GetValue` | `CFSFolderPropertyStore::GetValue` exists in the target module at RVA `0xB4790` [M]. DirSize detours a property store's `GetValue` found through a vtable slot [I]. Whether that store is the one that serves `System.Size` to the Details view is unknown [A] | Candidate; needs a VM test [P] |
-| 5 | Targeted internal hook: `CFSFolder::_GetSize` in `windows.storage.dll` | Present at RVA `0x76C60` in the target module [M]. Used by three references [I]. Those references also intercept `CRecursiveFolderOperation::Prepare/Do`, so that copy operations keep their original behaviour, and `CDefCollection::Item_GetValue/_GetItemProperty`, so that the view extracts the value instead of using cached find data [I] | Candidate; only if 2b and 4 fail [P] |
+| 4 | Narrow property-store interception, at an implementation of `IPropertyStore::GetValue` | `CFSFolderPropertyStore::GetValue` exists in the target module at RVA `0xB4790` [M]. DirSize detours a property store's `GetValue` found through a vtable slot [I]. Whether that store is the one that serves `System.Size` to the Details view is unknown [A] (superseded by the runs). **Runs R2 and R3:** the Details view does ask this store for `System.Size`; a folder answers `S_OK` with `VT_NULL`; replacing that with `VT_UI8` displays the value, but sorting by Size ignores it and leaves folders in name order [M] | **Passes gate 1, fails gate 2 (sorting)** on the tested identity |
+| 5 | Targeted internal hook: `CFSFolder::_GetSize` in `windows.storage.dll` | Present at RVA `0x76C60` in the target module [M]. Used by three references [I]. Those references also intercept `CRecursiveFolderOperation::Prepare/Do`, so that copy operations keep their original behaviour, and `CDefCollection::Item_GetValue/_GetItemProperty`, so that the view extracts the value instead of using cached find data [I]. **Runs R4 and R5:** hooks on `_GetSize`, `Prepare` and `Do` only (no `CDefCollection` hook) display the value, sort folders numerically in both directions, keep blank distinct from zero, and leave files, the Properties dialog and a copy unchanged [M] | **Passes gates 1 to 4** on the tested identity, with the limitations listed below |
 | 6 | Directory-enumeration hook (`NtQueryDirectoryFile`) | Rewrites directory metadata for every caller in the process. The reference itself recorded that other programs saw changed sizes [I] | Avoid by default (§8); needs a separate ADR |
 | 7 | UI overlay, replacement file manager, namespace extension, kernel driver | Rejected or prohibited by §8 | Rejected |
 
@@ -60,14 +60,28 @@ Observations only; **none is selected**.
 | Load point | Evidence | Status |
 |---|---|---|
 | Context-menu handler | Documented trigger: "before a file's shortcut menu is displayed" [D]. Used by Folder Size Lite to turn hooking on after a user action [I] | Acceptable for the research prototype only (§8). Not install-and-forget |
-| Icon overlay identifier | Initialised by the Shell; not reloaded by `SHCNE_ASSOCCHANGED` [D]. DirSize uses one "to force DLL load at Explorer startup" [I] | Candidate for automatic activation; needs a VM test of when and where it loads [P] |
-| Property handler on `Directory` | As alternative 2b | Candidate; needs a VM test [P] |
+| Icon overlay identifier | Initialised by the Shell; not reloaded by `SHCNE_ASSOCCHANGED` [D]. DirSize uses one "to force DLL load at Explorer startup" [I] | Loaded the adapter within 1 s of the shell starting, with no user action, and again after an Explorer restart [M]. It also mapped the DLL into two other programs that showed a file dialog (packaged Notepad, and a Windows Forms dialog in `powershell.exe`), where the adapter stayed inert [M]. Logoff and a second user: not run |
+| Property handler on `Directory` | As alternative 2b | Did not load the DLL at all (run R1) [M] |
 | Windhawk engine | Third-party engine | Out of scope (SPEC §1) |
 | External injection | Used by Everything Folder Size Column (`CreateRemoteThread(LoadLibraryW)`) [I] | **Not approved; not a candidate** |
 
 ## Decision / recommendation
 
-No decision. This proposal records the alternatives and the evidence so far. **Recommendation:** run the VM tests in the order §8 requires (2b, then 4, then 5), and choose only after gates 1 to 4 have produced evidence. The recommendation for a mechanism and an activation path remains to be written after Session 2.
+**Accepted by the maintainer, 2026-11-29, "for now", to be revisited if needed.** The earlier recommendation (run the VM tests in the order §8 requires, then choose) was carried out for one module identity; what follows replaced it, because the runs produced the evidence it was waiting for.
+
+**Accepted recommendation:**
+
+- **Mechanism: alternative 5**, a hook on `CFSFolder::_GetSize`, with the `CRecursiveFolderOperation::Prepare` and `::Do` guards that leave it untouched during copy operations. It is the only candidate that passed gate 2: the supported route (2b) never loaded, and the property-store hook (4) displayed values without sorting them [M].
+- **Load point: an icon overlay identifier that never claims an item.** It is the only registered-extension route that loaded the adapter without a user action [M]. No external injection was needed or used.
+- **Refresh:** `SHChangeNotify(SHCNE_UPDATEITEM)` per path when a value arrives. It filled cells in without a manual refresh and produced no feedback loop [M].
+
+What the maintainer weighed before accepting (still true, and the reasons to revisit):
+
+1. The overlay route makes every program that shows a shell file dialog try to load the DLL. In the gate 3 run the DLL stayed mapped there, inert [M]; the maintainer judged that a problem (2026-11-29). In a follow-up run the DLL refused its own load outside `%WINDIR%\explorer.exe`, and with file dialogs open in two other programs only `explorer.exe` held it, the dialogs working normally [M]. Each such program still reads and maps the file for an instant per attempt; how often they retry is not measured [P]. Alternatives not yet tried: a stub DLL, and a load point only the shell process reads [P].
+2. Overlay identifier slots are limited and shared with other software [D, to cite]; nine were already registered in the guest [M]. Using one as a load point takes a slot from programs that draw overlays.
+3. The pointer `_GetSize` receives is not a COM interface pointer, so obtaining the item's path depends on the object's internal layout (finding its `IShellFolder2` vftable inside it) [M]. That is one more per-build fact to validate than the references suggest.
+4. A view already sorted by Size does not re-sort when late values arrive [M].
+5. Results cover one module identity, in a virtual machine without Memory Integrity, with one administrator account.
 
 ### Build recognition (direction agreed by the maintainer, 2026-11-29; to be confirmed after the spike)
 
@@ -114,7 +128,7 @@ The earlier options are kept for the record:
 | Validation | Each identity can be tested before release | The names resolve, but behaviour on an untested build is not validated. A matching symbol name is not proof of a compatible signature or behaviour (§8) [A] |
 | Delay after a Windows update | Until a project release | Until the user opts in and the lookup succeeds |
 
-**Spike-only safety catch, not a design choice.** The spike's compiled-in allow-list is empty, and it does not contain the development host's identity. It does not select or implement any option; no fetching code exists.
+**Spike-only safety catch, not a design choice.** The spike's compiled-in allow-list (`tests/explorer-spike/adapter/allow_list.cpp`) holds only the virtual machine's identity, 10.0.26100.9444, added in Session 2 as a reviewed source change. It does not contain the development host's identity. It does not select or implement any option; no fetching code exists.
 
 ## Trade-offs
 
@@ -133,32 +147,78 @@ The earlier options are kept for the record:
 - **Version check:** `GetFileVersionInfoW` reported 6.2 instead of 10.0 for system DLLs to an executable without a `supportedOS` manifest. Reading the `RT_VERSION` resource directly reported 10.0 [M]. Any identity check must not use the manifest-dependent API.
 - **Reference projects and commits:** see the research notes, "Provenance" [I]. No code was copied.
 - **Host unit tests** of the non-Explorer pieces (cache, queue, worker, mock backend, identity checks): 34 of 34 pass in Debug and Release [M]. These are not Explorer evidence.
-- **Builds tested in Explorer:** none. Gates 1 to 4: **not run**.
+- **Builds tested in Explorer:** none on the host. (Superseded for the virtual machine by the runtime section below.)
+
+### Virtual machine, Session 2 (2026-11-29): static evidence
+
+- **Guest:** Hyper-V Generation 2 guest (`Win32_ComputerSystem.Model` = `Virtual Machine`). OS build 26300.9457. Defender real-time and tamper protection on; virtualization-based security and Memory Integrity not running; Secure Boot not confirmed. Details in `docs/dev-environment.md` [M].
+- **Module studied** (a file copy, never a running process): `windows.storage.dll` 10.0.26100.9444 (`FileVersionRaw`; the `FileVersion` string reads 10.0.26100.9278) [M].
+  - SHA-256 `CF4793B9E7570F1C6621515D634E2FEE115B51F6009A19E0D1A5D24CEFB55703`.
+  - PE timestamp `0x3511E482`, SizeOfImage `0x8AE000`.
+  - PDB GUID `{EF42E52B-BA15-CEFD-A22C-B070B2FB6988}`. Age 1 in the image record and DBI stream, age 2 in the info stream: the same pattern as the host module.
+- **Symbols:** all eleven candidate names are present exactly once, with decorated names identical to the host module's. Every RVA differs from the host's. The nine names the Windhawk mod uses match the published map for this PDB identity [M]. Table in the research notes, "Guest module 10.0.26100.9444".
+- **Evidence for build recognition (point 5).**
+  - Between the two module builds studied (10.0.26100.9444 and 10.0.26100.10068), every candidate function moved, while every decorated name stayed the same [M].
+  - So a fixed-address map is valid for one exact identity only, and a resolved name says nothing more about the signature than the decorated name already does [A].
+  - This supports keying maps by exact module identity under every option. It does not distinguish option C from A or B.
+- **vftable symbols:** `??_7CFSFolderPropertyStore@@6BIPropertyStore@@@` is at RVA `0x6A24C8`. `CFSFolder` has 41 vftables in `.rdata` (`0x6EF5E8` to `0x6EFCE8`) [M].
+  - The adapter uses these as a runtime check before it dereferences a hooked function's object pointer.
+  - Which `CFSFolder` vftable sits at offset 0 of the pointer passed to `_GetSize` is **[P]**: an observe-only run records it.
+- **Adapter:** `tests/explorer-spike/adapter/` now exists and builds at `/W4 /WX`, clang-tidy clean. It has three registered shell objects (route 2b property handler, context-menu load point, overlay load point) and the candidate 4 and 5 hooks. Its interception code is an **untested draft** against signatures derived from decorated names [A]. Runbook: `tests/explorer-spike/README.md`.
+- **Gates 1 to 4:** not run at the time of the static study. (Superseded by the next section.)
+
+### Virtual machine, Session 2 (2026-11-29): runtime evidence
+
+All [M]; steps, logs and DLL hashes are in `docs/research/explorer-spike-notes.md`, "Session 2 (virtual machine): runs". Mock data only.
+
+- **Environment.** The guest and module identity above: x64, OS build 26300.9457, `windows.storage.dll` and `explorer.exe` 10.0.26100.9444, 8 virtual processors. Defender real-time and tamper protection on. Memory Integrity not running. User Account Control set to "never notify" by the maintainer during the session. No checkpoint was taken before the first load (maintainer decision, 2026-11-29). One administrator account; no anti-cheat software.
+- **Gate 1.** Route 2b: fail (handler never instantiated). Property store (4): pass after two corrections found by observation (`VT_NULL` is the blank result; the store returns strings as `VT_BSTR`). `_GetSize` (5): pass. Mock sizes from 1,234 bytes to 2 TiB appeared in the native Size column, a real zero as `0 KB`, an unlisted folder blank.
+- **Gate 2.** Candidate 4: fail on sorting. Candidate 5: numeric sort in both directions, blank below zero, files unchanged, Properties dialog unchanged, a copy through Explorer byte-identical, late values filled in without a manual refresh, no refresh feedback loop over two minutes. A view already sorted by Size did not re-sort.
+- **Gate 3.** Overlay route: automatic activation at shell start; activation logs only from `explorer.exe`; the DLL also mapped, inert, into Notepad and `powershell.exe` file dialogs; Explorer restart, crash-loop breaker, rearm, disable and removal all behaved as designed. Logoff, a second user and Start-menu search: not run.
+- **Gate 4.** Hook durations measured inside Explorer over 2,000 mock folders:
+
+  | Backend | Calls | Mean | Maximum | Calls of 1 ms or more | Calls of 10 ms or more |
+  |---|---|---|---|---|---|
+  | hung | 783,753 | 7 µs | 5.2 ms | 10 | 0 |
+  | disconnected | 783,754 | 7 µs | 7.9 ms | 13 | 0 |
+  | delayed 2 s | 21,792 | 7 µs | 0.5 ms | 0 | 0 |
+  | immediate | 2,772,548 | 7 µs | 7.8 ms | 39 | 0 |
+
+  The distribution with a hung or disconnected backend matches the one with a working backend. Explorer was never reported as not responding, and no crash dump was written.
+- **Object type at `_GetSize`.** The first vftable of the pointer it receives is `??_7CFSFolder@@6BCAggregatedUnknown@@@` (`0x6EFCE8`), which is not a COM interface. The adapter locates the `IShellFolder2` vftable (`0x6EF9E8`) inside the object and uses that address as the interface pointer.
+- **Crashes.** None in any run.
 
 ## Known limitations
 
-- Nothing has run in Explorer. Every runtime statement in this record is [D] or [I].
-- Only one module identity has been studied.
+- Runtime results exist for one module identity, 10.0.26100.9444, in one virtual machine. The host's identity (10.0.26100.10068) has been studied statically only and is not tested (maintainer decision, 2026-11-29).
+- Memory Integrity was not running in the guest, so the hooks have not been exercised under it [P].
+- Not run: logoff and logon, a second or standard user, Start-menu search, a view hosted by the separate `explorer.exe /factory` process, where files sort relative to folders, and any real (non-mock) data.
+- The runs were driven and read through shell automation and UI Automation, not by a person at the keyboard. No screenshot was taken.
+- A view sorted by Size does not re-sort when late values arrive [M].
+- Sorting 2,000 folders calls the hook tens of thousands of times, and the spike builds a path string on every call [M]. The cost is small per call but is design debt for a product.
+- The supported route was tested at one registry location only. The documented, extension-keyed location has no form for folders [D] and was not tested.
+- The spike adapter does not log its queue-full and busy counts.
 - ARM64 has not been looked at.
-- No virtual machine exists yet, so its module identity is unknown. Results will apply only to the identity tested there.
 
 ## Compatibility, security and licensing impact
 
 - **Compatibility.** Every candidate other than 2b uses undocumented functions and needs per-identity validation. Unknown identities must leave Explorer unchanged (§8).
 - **Security and anti-cheat.** Any in-process interception changes Explorer's memory. This is unverified for anti-cheat compatibility (ADR-009). Process scope must be proven (gate 3). External injection is excluded.
-- **Licensing.** Microsoft Detours v4.0.1 (MIT) is pinned and fetched for the spike but currently unused (`THIRD-PARTY-NOTICES.md`). No reference code is reused.
+- **Licensing.** Microsoft Detours v4.0.1 (MIT) is pinned, fetched and statically linked into the spike adapter only (`THIRD-PARTY-NOTICES.md`). No reference code is reused.
 
 ## Open points and acceptance gates
 
-1. **Gate 1 [P]:** 2b, then 4, then 5. Each tried route recorded as pass, fail or not run with evidence.
-2. **Gate 2 [P]:** numeric folder sort; files unchanged; blank versus zero; refresh after a late value (`SHCNE_UPDATEITEM`, [D] for the API, behaviour [P]); no feedback loop.
-3. **Gate 3 [P]:** automatic activation through a registered-extension route; only the interactive Explorer holds the module; Explorer restart, logoff, disable, removal.
-4. **Gate 4 [P]:** delayed, hung and disconnected mock backend; thousands of requests; timing evidence that hook calls never wait.
+1. **Gate 1 [M], one identity:** 2b fail, 4 pass, 5 pass.
+2. **Gate 2 [M], one identity:** 4 fails on sorting; 5 passes. Open: no automatic re-sort on a late value.
+3. **Gate 3 [M], one identity:** automatic activation through the overlay route passes; hooks are active only in Explorer, but the module is **not** held only by Explorer. Open: logoff, a second user, Start-menu search, the `/factory` process, and whether mapping into other programs is acceptable for a release (maintainer).
+4. **Gate 4 [M], one identity:** passes; no hook call reached 10 ms. Open: the unexplained calls between 1 ms and 8 ms.
+4a. **Gates 5 to 7 (§8):** not run; they need maintainer involvement.
+4b. **Anti-cheat (ADR-009).** Not testable in the virtual machine. The maintainer will ask Riot how the design might affect Vanguard (2026-11-29). A test on a spare physical machine with throwaway accounts, recording every load of the DLL with a kernel image-load trace, is proposed and not yet planned in detail [P].
 5. **Build recognition:** option C is the agreed direction (maintainer, 2026-11-29). Confirm after the spike, using how much the candidate functions move between module builds as evidence, and settle the open details listed under "Build recognition". Nothing is implemented until then.
 6. **Licence of the reference mod (maintainer).** The Windhawk mod's notice says "GNU General Public License v3.0" with no "or later", and its repository has no licence file at commit `3c8f043569ef635470b94b8c7be3ea34b767d6f1` [I]. Two other references state that they adapt code from it [I].
    - Whether code derived from these could be combined with this `GPL-3.0-or-later` project, and under what terms, is not resolved.
    - Until it is, nothing is copied from them.
-7. **Explorer adapter.** No adapter DLL exists. It is written and iterated inside the virtual machine (maintainer, 2026-11-29).
+7. **Explorer adapter.** A draft adapter exists (`tests/explorer-spike/adapter/`), written inside the virtual machine as the maintainer decided on 2026-11-29. It has now been loaded in the virtual machine. Each hook changed a value only after an observe-only run had confirmed the object's vftable; three assumptions in the draft were wrong and were corrected from observations (blank is `VT_NULL` at the property store, its strings are `VT_BSTR`, and the `_GetSize` object pointer is not a COM pointer) [M]. The adapter remains a spike, not product code.
 
 ## Rollback or revisit conditions
 
@@ -167,3 +227,5 @@ The earlier options are kept for the record:
 - If build-recognition code (fetching, parsing or publishing maps) starts to be written before the direction is confirmed, stop.
 - If no approach passes gates 1 to 4, halt the native path and ask the maintainer to decide scope (§8 gate 7).
 - Revisit whenever the target module identity changes.
+- Revisit if Riot, or another anti-cheat vendor, says the design affects its system, or if the spare-machine anti-cheat test shows a reaction.
+- Revisit if the hook fails gates 1 to 4 on the host's module identity or with Memory Integrity running.

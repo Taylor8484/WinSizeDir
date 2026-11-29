@@ -30,7 +30,7 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 | ID | Decision | Status |
 |---|---|---|
 | ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | Agreed direction; accelerator pending proof of concept |
-| ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | **Proposed** (static evidence only; Explorer gates not run). Hooking **approved in principle** (maintainer, 2026-11-28); mechanism, activation and build-compatibility strategy **open** pending the Phase 0A spike |
+| ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | **Accepted for now** (maintainer, 2026-11-29; to be revisited if needed): `CFSFolder::_GetSize` hook, icon overlay identifier load point, DLL refuses to load outside Explorer. Evidence: gates 1 to 4 for one module identity in a virtual machine. Build-compatibility strategy: option C direction agreed, details open. Anti-cheat compatibility unverified |
 | ADR-003 | C#/.NET 10 LTS privileged Windows service; no kernel driver | Agreed direction |
 | ADR-004 | SQLite WAL, per-volume databases, materialized folder totals, bounded caches | Agreed direction |
 | ADR-005 | USN Journal monitoring and state-based incremental updates, transactional checkpoints | Agreed direction; reconciliation details must be tested |
@@ -167,7 +167,7 @@ A single lead should coordinate interfaces and ADRs. Do not launch every phase i
 
 ## 16. Open decisions / questions before shipping
 
-1. Exact native Size property interception layer and activation mechanism; whether a supported alternative exists; required sort/cache/refresh hooks (ADR-002). Hooking itself is approved in principle.
+1. Interception layer and activation mechanism: accepted for now (ADR-002, 2026-11-29), to be revisited if needed. Still open: validation on the host's module identity and with Memory Integrity, the gate 3 items not run, and anti-cheat compatibility.
 2. How new Windows builds become recognised (ADR-002). Direction agreed 2026-11-29: maps published by a project workflow and fetched by a low-privilege helper; to be confirmed after the Phase 0A spike. This is the one planned exception to offline-by-default operation in §1. Signing, default setting, offline fallback and disclosure are open.
 3. ADR-008 details for the agreed simple policy: default value, administrator wording, behavior when off, service account and required privileges, threat model.
 4. Whether file layout acceleration passes correctness, compatibility and speed gates; whether to ship a second provider (ADR-001).

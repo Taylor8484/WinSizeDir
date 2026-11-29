@@ -69,7 +69,11 @@ private:
 
 // The hard-coded fixture used inside the virtual machine. Keys are normalised paths
 // under C:\FolderSizeSpike. "Zero" is a real zero; "Unlisted" is deliberately absent
-// so that blank versus zero can be checked side by side.
+// so that blank versus zero can be checked side by side. For the load tests (gate 4),
+// C:\FolderSizeSpike\Many\D0001 to D2000 have size n * 1000 bytes, so a sorted view
+// can be checked against a known order.
 std::vector<std::pair<std::wstring, std::uint64_t>> SpikeFixtureTable();
+
+inline constexpr unsigned kSpikeManyCount = 2000;
 
 } // namespace foldersize::spike

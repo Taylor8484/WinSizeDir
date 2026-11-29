@@ -1,0 +1,8 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Only the two COM entry points are exported. There is deliberately no
+; DllRegisterServer: registration is done, and undone, by vm.ps1 so that every
+; registry key is visible in one reviewed script.
+LIBRARY foldersize-spike
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

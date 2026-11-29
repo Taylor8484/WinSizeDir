@@ -5,10 +5,10 @@
 // SHA-256 of the file on disk, and the PE TimeDateStamp and SizeOfImage of the image
 // in memory (so a file replaced on disk after Explorer started does not match).
 //
-// The allow-list in this spike is a compiled-in table and is EMPTY by default, which
-// makes the adapter inert. How the product will obtain entries for new Windows builds
-// (bundled offline maps or an opt-in symbol lookup) is an open maintainer decision
-// (ADR-002); this table does not select either option.
+// The allow-list in this spike is a compiled-in table (adapter/allow_list.cpp) holding
+// only the virtual machine's module identity. An empty table makes the adapter inert. How the product will
+// obtain entries for new Windows builds (bundled offline maps or an opt-in symbol lookup) is an open
+// maintainer decision (ADR-002); this table does not select either option.
 #pragma once
 
 #include <array>
@@ -59,6 +59,18 @@ struct TargetRvas
     std::uint32_t defCollectionItemGetValue = 0;
     std::uint32_t defCollectionGetItemProperty = 0;
     std::uint32_t cfsFolderPropertyStoreGetValue = 0;
+    // Expected vftable pointer, as an RVA, at offset 0 of the object each hook receives:
+    // the CFSFolder passed to _GetSize, and the `this` passed to
+    // CFSFolderPropertyStore::GetValue. Zero means "not yet observed and verified
+    // against the public symbols": the hook then stays observe-only. A hook
+    // dereferences that object (QueryInterface) only when the pointer matches.
+    std::uint32_t cfsFolderObjectVftable = 0;
+    std::uint32_t propertyStoreObjectVftable = 0;
+    // RVA of CFSFolder's IShellFolder2 vftable. The pointer passed to _GetSize is not
+    // a COM interface pointer (run R4: its first vftable is the CAggregatedUnknown
+    // one), so the hook finds the IShellFolder2 subobject by looking for this vftable
+    // inside the verified object and uses only that as a COM pointer. Zero: never.
+    std::uint32_t cfsFolderShellFolder2Vftable = 0;
 };
 
 struct AllowListEntry

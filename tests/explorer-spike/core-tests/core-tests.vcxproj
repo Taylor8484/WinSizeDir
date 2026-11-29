@@ -37,6 +37,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="test_adapter_load_refusal.cpp" />
     <ClCompile Include="test_cache_queue.cpp" />
     <ClCompile Include="test_identity_guards.cpp" />
     <ClCompile Include="test_resolver.cpp" />

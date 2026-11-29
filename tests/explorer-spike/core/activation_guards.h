@@ -8,7 +8,8 @@
 //      DESIGN: it exists to stop an accidental load on a developer's physical host.
 //   3. An explicit opt-in file written by the VM runbook exists and parses.
 //   4. The loaded windows.storage.dll matches the compiled-in allow-list
-//      (see module_identity.h). The allow-list is empty by default.
+//      (see module_identity.h). The list is compiled into the adapter (adapter/allow_list.cpp)
+//      and holds only the virtual machine's identity; an empty list means inert.
 //
 // The functions here are pure or read-only so that they can be unit-tested on a
 // host without loading anything into Explorer.
@@ -57,6 +58,11 @@ struct SpikeConfig
     BackendModeSetting backend = BackendModeSetting::Immediate;
     std::uint32_t delayMs = 500;
     bool refresh = true;
+    // Off (default): hooks call the original, record what they saw and change nothing.
+    // On: hooks may replace a blank folder size with a mock value. Serving also needs
+    // the expected vftable for this module identity in the allow-list (see
+    // module_identity.h), so the first run for any identity is always observe-only.
+    bool serve = false;
 };
 
 // Guard 3 parser. Format: UTF-8 or ASCII text, one `key=value` per line, '#' starts

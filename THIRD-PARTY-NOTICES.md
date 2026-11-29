@@ -11,7 +11,7 @@ No third-party source code is vendored in this repository, and no code has been 
 - **Licence:** MIT. Verified in `LICENSE.md` at that commit. The source file headers carry only the copyright line "Copyright (c) Microsoft Corporation. All rights reserved." and no different licence.
 - **How it is obtained:** not vendored. `tests/explorer-spike/spike.ps1 fetch-deps` clones the repository into `tests/explorer-spike/third_party/detours/` and checks out the commit above. The script refuses any other commit. That folder is ignored by Git.
 - **What is built:** `tests/explorer-spike/third_party/detours-lib.vcxproj` compiles only `src/detours.cpp`, `src/disasm.cpp` and `src/modules.cpp` into a static library. `creatwth.cpp`, `image.cpp` and `uimports.cpp` are not built.
-- **Where it is used:** **nowhere at present.** The library builds, but no project links it, because the Explorer adapter it was intended for does not exist.
+- **Where it is used:** statically linked into the Explorer spike adapter, `tests/explorer-spike/adapter/` (`foldersize-spike.dll`), which calls `DetourTransactionBegin`, `DetourUpdateThread`, `DetourAttach`, `DetourTransactionCommit` and `DetourTransactionAbort` from `hooks.cpp`. No Detours source is modified. The spike DLL is not distributed; it is built and loaded only inside the test virtual machine.
 - **Purpose:** provisional hooking library for the Phase 0A Explorer spike (SPEC §3, §8; ADR-002). Its use is not decided.
 - **Required notice** (from `LICENSE.md` at that commit), to accompany any distributed binary that contains it:
 

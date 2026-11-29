@@ -293,6 +293,7 @@ TEST_CASE(SpikeConfigRequiresOptInLineFirst)
         CHECK(minimal->candidate == HookCandidate::None);
         CHECK(!minimal->extractHooks);
         CHECK(minimal->backend == BackendModeSetting::Immediate);
+        CHECK(!minimal->serve);
     }
 }
 
@@ -304,7 +305,8 @@ TEST_CASE(SpikeConfigParsesEverySetting)
                                          "extract-hooks=on\r\n"
                                          "backend=delayed\r\n"
                                          "delay-ms=1500\r\n"
-                                         "refresh=off\r\n");
+                                         "refresh=off\r\n"
+                                         "serve=on\r\n");
     CHECK(config.has_value());
     if (config)
     {
@@ -313,6 +315,7 @@ TEST_CASE(SpikeConfigParsesEverySetting)
         CHECK(config->backend == BackendModeSetting::Delayed);
         CHECK_EQ(config->delayMs, 1500U);
         CHECK(!config->refresh);
+        CHECK(config->serve);
     }
     const auto store = ParseSpikeConfig("opt-in=folder-size-spike\ncandidate=property-store\nbackend=hung\n");
     CHECK(store.has_value() && store->candidate == HookCandidate::PropertyStore &&
@@ -323,6 +326,7 @@ TEST_CASE(SpikeConfigRejectsUnknownMalformedAndOversizedInput)
 {
     CHECK(!ParseSpikeConfig("opt-in=folder-size-spike\ncandidate=inject\n").has_value());
     CHECK(!ParseSpikeConfig("opt-in=folder-size-spike\nunknown=1\n").has_value());
+    CHECK(!ParseSpikeConfig("opt-in=folder-size-spike\nserve=maybe\n").has_value());
     CHECK(!ParseSpikeConfig("opt-in=folder-size-spike\nnot a setting\n").has_value());
     CHECK(!ParseSpikeConfig("opt-in=folder-size-spike\ndelay-ms=-1\n").has_value());
     CHECK(!ParseSpikeConfig("opt-in=folder-size-spike\ndelay-ms=99999999999\n").has_value());

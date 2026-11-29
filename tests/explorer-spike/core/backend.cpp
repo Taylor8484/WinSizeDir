@@ -4,6 +4,7 @@
 #include "path_key.h"
 
 #include <array>
+#include <cwchar>
 
 namespace foldersize::spike
 {
@@ -59,12 +60,26 @@ std::vector<std::pair<std::wstring, std::uint64_t>> SpikeFixtureTable()
         // C:\FolderSizeSpike\Unlisted is intentionally absent.
     }};
     std::vector<std::pair<std::wstring, std::uint64_t>> table;
-    table.reserve(std::size(raw));
+    table.reserve(std::size(raw) + kSpikeManyCount);
     for (const auto& [path, bytes] : raw)
     {
         if (auto key = NormaliseKey(path))
         {
             table.emplace_back(std::move(*key), bytes);
+        }
+    }
+    std::array<wchar_t, 64> name{};
+    for (unsigned index = 1; index <= kSpikeManyCount; ++index)
+    {
+        const int written =
+            ::swprintf_s(name.data(), name.size(), L"C:\\FolderSizeSpike\\Many\\D%04u", index);
+        if (written <= 0)
+        {
+            continue;
+        }
+        if (auto key = NormaliseKey(std::wstring_view(name.data(), static_cast<std::size_t>(written))))
+        {
+            table.emplace_back(std::move(*key), static_cast<std::uint64_t>(index) * 1000U);
         }
     }
     return table;
