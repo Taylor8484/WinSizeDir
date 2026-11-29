@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Phase 0B elevated console harness: providers into sinks, fixture comparison, link
+    enumeration, staleness and benchmark runs. No SQLite, no service, no IPC. Read-only
+    against the volumes it enumerates; the generate and staleness commands write only
+    under the directory they are given, which must be on a fixture volume.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FolderSize.IndexingHarness</RootNamespace>
+    <AssemblyName>indexing-harness</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FolderSize.Indexing\FolderSize.Indexing.csproj" />
+  </ItemGroup>
+
+</Project>

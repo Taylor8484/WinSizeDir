@@ -4,7 +4,7 @@ Contributors may draft or update an ADR as **proposed**. Only the maintainer mar
 
 | ADR | Title | Status |
 |---|---|---|
-| [ADR-001](ADR-001-initial-indexing.md) | Initial NTFS indexing mechanism | Proposed (direction agreed; accelerator pending proof of concept) |
+| [ADR-001](ADR-001-initial-indexing.md) | Initial NTFS indexing mechanism | Proposed (direction agreed; directory provider built and measured in a virtual machine; accelerator not built) |
 | [ADR-002](ADR-002-explorer-integration.md) | Native Explorer integration mechanism | Accepted for now (maintainer, 2026-11-29; to be revisited if needed): `_GetSize` hook, overlay load point, DLL refuses to load outside Explorer. Build recognition and anti-cheat compatibility still open |
 | [ADR-003](ADR-003-service-runtime.md) | C#/.NET 10 LTS privileged Windows service; no kernel driver | Proposed (direction agreed) |
 | [ADR-004](ADR-004-storage.md) | SQLite WAL, per-volume databases, materialized folder totals | Proposed (direction agreed) |

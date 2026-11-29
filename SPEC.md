@@ -29,7 +29,7 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 
 | ID | Decision | Status |
 |---|---|---|
-| ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | Agreed direction; accelerator pending proof of concept |
+| ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | Agreed direction; directory provider built and fixture-verified in a VM (Phase 0B); accelerator not built |
 | ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | **Accepted for now** (maintainer, 2026-11-29; to be revisited if needed): `CFSFolder::_GetSize` hook, icon overlay identifier load point, DLL refuses to load outside Explorer. Evidence: gates 1 to 4 for one module identity in a virtual machine. Build-compatibility strategy: option C direction agreed, details open. Anti-cheat compatibility unverified |
 | ADR-003 | C#/.NET 10 LTS privileged Windows service; no kernel driver | Agreed direction |
 | ADR-004 | SQLite WAL, per-volume databases, materialized folder totals, bounded caches | Agreed direction |
