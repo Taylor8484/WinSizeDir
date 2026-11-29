@@ -1,0 +1,46 @@
+---
+# C++ Core Guidelines plus bug-finding checks. Every warning is an error.
+#
+# Disabled checks, with reasons:
+# - cppcoreguidelines-pro-type-vararg / cppcoreguidelines-pro-bounds-array-to-pointer-decay:
+#   Win32 and COM APIs take C arrays and varargs-free C signatures; decay at those
+#   boundaries is unavoidable and is reviewed at each call site instead.
+# - cppcoreguidelines-avoid-magic-numbers / readability-magic-numbers: test data and
+#   documented Win32 constants would need a named constant per literal.
+# - cppcoreguidelines-pro-type-union-access: PROPVARIANT is a tagged union defined by
+#   the Windows SDK; access is guarded by checking vt first.
+# - modernize-use-trailing-return-type, modernize-use-designated-initializers: style
+#   preferences, not Core Guidelines rules.
+# - bugprone-easily-swappable-parameters: too noisy for Win32-shaped signatures.
+# - cppcoreguidelines-avoid-do-while: used only inside the test CHECK macro.
+# - readability-identifier-length, readability-function-cognitive-complexity: style.
+Checks: >
+  -*,
+  bugprone-*,
+  cert-*,
+  cppcoreguidelines-*,
+  performance-*,
+  modernize-*,
+  readability-braces-around-statements,
+  readability-else-after-return,
+  readability-implicit-bool-conversion,
+  readability-misleading-indentation,
+  readability-redundant-*,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-pro-type-union-access,
+  -cppcoreguidelines-avoid-do-while,
+  -modernize-use-trailing-return-type,
+  -modernize-use-designated-initializers,
+  -bugprone-easily-swappable-parameters,
+  -readability-magic-numbers
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*[\\/]tests[\\/]explorer-spike[\\/](core|core-tests)[\\/].*'
+FormatStyle: file
+CheckOptions:
+  - key: readability-implicit-bool-conversion.AllowPointerConditions
+    value: true
+  - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
+    value: true
+...

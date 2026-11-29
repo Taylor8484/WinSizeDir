@@ -5,7 +5,7 @@ Contributors may draft or update an ADR as **proposed**. Only the maintainer mar
 | ADR | Title | Status |
 |---|---|---|
 | [ADR-001](ADR-001-initial-indexing.md) | Initial NTFS indexing mechanism | Proposed (direction agreed; accelerator pending proof of concept) |
-| [ADR-002](ADR-002-explorer-integration.md) | Native Explorer integration mechanism | Open (hooking approved in principle by maintainer, 2026-11-28; mechanism undecided) |
+| [ADR-002](ADR-002-explorer-integration.md) | Native Explorer integration mechanism | Proposed (hooking approved in principle by maintainer, 2026-11-28; mechanism undecided; Explorer gates not run) |
 | [ADR-003](ADR-003-service-runtime.md) | C#/.NET 10 LTS privileged Windows service; no kernel driver | Proposed (direction agreed) |
 | [ADR-004](ADR-004-storage.md) | SQLite WAL, per-volume databases, materialized folder totals | Proposed (direction agreed) |
 | [ADR-005](ADR-005-continuous-indexing.md) | USN journal monitoring with state-based updates | Proposed (direction agreed; reconciliation untested) |

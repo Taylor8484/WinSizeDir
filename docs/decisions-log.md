@@ -9,6 +9,7 @@ Newest first. These override older text elsewhere; if you find a conflict, repor
 | Licence variant (ADR-011) | `GPL-3.0-or-later`. Source files carry `SPDX-License-Identifier: GPL-3.0-or-later` | — |
 | Host role | The host is the maintainer's everyday machine and is used to write, build and statically analyse code only. Nothing is tested against, registered with or loaded into Explorer on the host | Where the elevated indexing harness runs (Phase 0B) |
 | Virtual machine | Explorer experiments, and the development sessions that run them, take place inside the Hyper-V virtual machine | Virtual machine not yet created |
+| Explorer adapter spike | The adapter DLL and its interception code are written and iterated inside the virtual machine, against a checkpoint, not on the host. The host work stops at the Explorer-independent core library and its tests | Whether any reference-project code is adapted (licence point in ADR-002) |
 | Repository | The project will be published as a public repository | Remote not yet created |
 | .NET toolchain (ADR-003) | Projects target `net10.0`. They are built with the installed .NET 11 SDK, pinned in `global.json` when the first C# project is created. No .NET 10 SDK is installed | — |
 

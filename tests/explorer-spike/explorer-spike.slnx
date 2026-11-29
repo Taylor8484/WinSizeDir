@@ -1,0 +1,12 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Host-buildable Explorer spike projects. There is no adapter project. -->
+<Solution>
+  <Configurations>
+    <BuildType Name="Debug" />
+    <BuildType Name="Release" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="core/core.vcxproj" />
+  <Project Path="core-tests/core-tests.vcxproj" />
+  <Project Path="third_party/detours-lib.vcxproj" />
+</Solution>

@@ -30,7 +30,7 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 | ID | Decision | Status |
 |---|---|---|
 | ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | Agreed direction; accelerator pending proof of concept |
-| ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | Hooking **approved in principle** (maintainer, 2026-11-28); mechanism, activation and build-compatibility strategy **open** pending the Phase 0A spike |
+| ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | **Proposed** (static evidence only; Explorer gates not run). Hooking **approved in principle** (maintainer, 2026-11-28); mechanism, activation and build-compatibility strategy **open** pending the Phase 0A spike |
 | ADR-003 | C#/.NET 10 LTS privileged Windows service; no kernel driver | Agreed direction |
 | ADR-004 | SQLite WAL, per-volume databases, materialized folder totals, bounded caches | Agreed direction |
 | ADR-005 | USN Journal monitoring and state-based incremental updates, transactional checkpoints | Agreed direction; reconciliation details must be tested |
