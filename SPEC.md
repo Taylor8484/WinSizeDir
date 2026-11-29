@@ -168,7 +168,7 @@ A single lead should coordinate interfaces and ADRs. Do not launch every phase i
 ## 16. Open decisions / questions before shipping
 
 1. Exact native Size property interception layer and activation mechanism; whether a supported alternative exists; required sort/cache/refresh hooks (ADR-002). Hooking itself is approved in principle.
-2. How new Windows builds become recognised: bundled offline maps only, or an opt-in one-time Microsoft symbol lookup (ADR-002).
+2. How new Windows builds become recognised (ADR-002). Direction agreed 2026-11-29: maps published by a project workflow and fetched by a low-privilege helper; to be confirmed after the Phase 0A spike. This is the one planned exception to offline-by-default operation in §1. Signing, default setting, offline fallback and disclosure are open.
 3. ADR-008 details for the agreed simple policy: default value, administrator wording, behavior when off, service account and required privileges, threat model.
 4. Whether file layout acceleration passes correctness, compatibility and speed gates; whether to ship a second provider (ADR-001).
 5. Current-state re-query and complete link-set strategy, including fallback and stale directory-entry metadata; exact journal watermark/pending-work model. `FindFirstFileNameW` is a documented candidate for link enumeration and must be tested in Phase 0B.
