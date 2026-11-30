@@ -37,6 +37,11 @@ Investigate user-mode `DeviceIoControl` with `FSCTL_QUERY_FILE_LAYOUT`, `QUERY_F
 2. Matches independent known logical totals and the validated directory provider under the same accounting rules; passes churn, hard-link, reparse and failure tests.
 3. Demonstrates a meaningful cold-cache advantage: proposed threshold at least 2× faster on NVMe or 5× on HDD for equivalent enumeration workloads. Report end-to-end speed as well. If the baseline meets objectives, do not ship extra complexity for a small gain. Do not weaken correctness/security to meet this gate.
 
+   **Maintainer decision, 2026-11-29 (ADR-001, option A):**
+   - **Gate 3 met by correctness, not speed.** In Phase 0B the accelerator was the more correct provider: current sizes from the file record, complete link sets, and a complete re-query by file reference. That case is accepted in place of the speed threshold. Speed was measured and is within the §12 target, but it did not meet the threshold above.
+   - **Roles.** The accelerator is the primary provider for the initial build and re-query. The directory provider of §5.1 remains the fallback and the oracle.
+   - **Still required.** Gates 1 and 2 must still pass on every advertised architecture and build before release.
+
 ### 5.3 Provider abstraction
 
 Expose a small enumeration interface and normalized metadata sink. Prefer streaming, allocation-conscious records (e.g. span-based views or pooled buffers) over millions of heap objects. The sink owns batched persistence. Distinguish initial enumeration capabilities from current-state re-query capabilities; a tree walk is not itself an authoritative link-set re-query API.

@@ -1,0 +1,32 @@
+<Project>
+  <!--
+    Shared settings for managed (.csproj) projects only. MSBuild also imports this file
+    for the native .vcxproj projects, which keep their own settings in build/native.props,
+    so every property here is conditioned on the project type.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.csproj'">
+    <!-- ADR-003 and the decision of 2026-11-29: target .NET 10, build with the SDK pinned in global.json. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+
+    <!-- Analysis: built-in .NET analyzers at the latest level, code style enforced, all warnings are errors. -->
+    <AnalysisLevel>latest</AnalysisLevel>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Checked integer arithmetic everywhere: an overflowing size is an error, never a wrapped value. -->
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <Deterministic>true</Deterministic>
+
+    <!-- All build output under out/, as for the native projects. -->
+    <ArtifactsPath>$(MSBuildThisFileDirectory)out\dotnet</ArtifactsPath>
+  </PropertyGroup>
+</Project>

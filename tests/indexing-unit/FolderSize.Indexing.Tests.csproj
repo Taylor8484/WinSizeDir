@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Unit tests for the pure parts of FolderSize.Indexing: buffer parsing, accounting rules
+    and aggregation. A console runner with no test framework, so no third-party package is
+    needed. Runs non-elevated and touches no file system.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FolderSize.Indexing.Tests</RootNamespace>
+    <AssemblyName>FolderSize.Indexing.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\shared\Check.cs" Link="Check.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FolderSize.Indexing\FolderSize.Indexing.csproj" />
+  </ItemGroup>
+
+</Project>

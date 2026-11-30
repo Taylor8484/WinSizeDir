@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests for FolderSize.Storage: identity encoding, totals arithmetic, builds, publish,
+    state-based updates against an in-memory model, and crash/recovery runs in which a
+    child copy of this program is killed at random points. Non-elevated; works in a
+    temporary directory only.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FolderSize.Storage.Tests</RootNamespace>
+    <AssemblyName>FolderSize.Storage.Tests</AssemblyName>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\shared\Check.cs" Link="Check.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FolderSize.Storage\FolderSize.Storage.csproj" />
+  </ItemGroup>
+
+</Project>

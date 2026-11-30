@@ -1,0 +1,14 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/FolderSize.Indexing/FolderSize.Indexing.csproj" />
+    <Project Path="src/FolderSize.Storage/FolderSize.Storage.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/indexing-harness/IndexingHarness.csproj" />
+    <Project Path="tests/indexing-unit/FolderSize.Indexing.Tests.csproj" />
+    <Project Path="tests/storage-unit/FolderSize.Storage.Tests.csproj" />
+  </Folder>
+</Solution>

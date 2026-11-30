@@ -29,17 +29,17 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 
 | ID | Decision | Status |
 |---|---|---|
-| ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | Agreed direction; accelerator pending proof of concept |
-| ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | Hooking **approved in principle** (maintainer, 2026-11-28); mechanism, activation and build-compatibility strategy **open** pending the Phase 0A spike |
+| ADR-001 | Initial indexing via documented bulk directory enumeration first; gated `FSCTL_QUERY_FILE_LAYOUT` accelerator | **Accepted** (maintainer, 2026-11-29): option A. `FSCTL_QUERY_FILE_LAYOUT` primary for initial build and re-query; directory provider as fallback and oracle. Gate 3 reinterpreted as correctness; real-hardware validation still required |
+| ADR-002 | Native Explorer integration through the narrowest viable property layer; native C++ DLL | **Accepted for now** (maintainer, 2026-11-29; to be revisited if needed): `CFSFolder::_GetSize` hook, icon overlay identifier load point, DLL refuses to load outside Explorer. Evidence: gates 1 to 4 for one module identity in a virtual machine. Build-compatibility strategy: option C direction agreed, details open. Anti-cheat compatibility unverified |
 | ADR-003 | C#/.NET 10 LTS privileged Windows service; no kernel driver | Agreed direction |
-| ADR-004 | SQLite WAL, per-volume databases, materialized folder totals, bounded caches | Agreed direction |
-| ADR-005 | USN Journal monitoring and state-based incremental updates, transactional checkpoints | Agreed direction; reconciliation details must be tested |
-| ADR-006 | Logical size per directory entry, avoid traversal of directory junctions/symlinks, retain allocation metadata | Proposed accounting baseline; edge cases require validation |
+| ADR-004 | SQLite WAL, per-volume databases, materialized folder totals, bounded caches | Agreed direction; Phase 1 schema v1, generation publish and atomic state-based updates built and crash-tested (process crash only) |
+| ADR-005 | USN Journal monitoring and state-based incremental updates, transactional checkpoints | Agreed direction; Phase 2 built and tested in a VM (crash, gap, reset pass; 15 of 16 convergence runs exact, one unexplained) |
+| ADR-006 | Logical size per directory entry, avoid traversal of directory junctions/symlinks, retain allocation metadata | Proposed; most rows fixture-validated, mount points, placeholders and own-data exclusion open |
 | ADR-007 | Local authenticated asynchronous IPC using named pipes; no waiting on service from Explorer hooks | Agreed direction; protocol details provisional |
 | ADR-008 | Privileged metadata disclosure policy and service identity | **Direction agreed** (maintainer, 2026-11-28): administrator opt-in at install lets all interactive local users see totals; per-user filtering deferred. ADR and threat model not yet written; fail closed until accepted |
 | ADR-009 | Anti-cheat compatibility, narrow process scope, no evasion, safe disable/uninstall | Agreed requirements; compatibility is unverified |
 | ADR-010 | MSI deployment (WiX candidate), signed releases, offline compatibility data | Proposed; installer/loading/signing choices pending |
-| ADR-011 | Open-source licensing | **Decided** (maintainer, 2026-11-28): GPL-3.0. Open detail: `GPL-3.0-only` or `GPL-3.0-or-later` |
+| ADR-011 | Open-source licensing | **Decided** (maintainer, 2026-11-28): GPL-3.0; variant `GPL-3.0-or-later` (maintainer, 2026-11-29) |
 
 Each ADR has a file in `docs/adr/`. Do not treat candidate APIs, illustrative targets, or proposed implementation details as tested facts. Do not silently resolve open ADRs. Record the evidence, trade-offs, test outcomes and recommendation before promoting an ADR to accepted. Maintainer decisions are logged in `docs/decisions-log.md`.
 
@@ -167,12 +167,12 @@ A single lead should coordinate interfaces and ADRs. Do not launch every phase i
 
 ## 16. Open decisions / questions before shipping
 
-1. Exact native Size property interception layer and activation mechanism; whether a supported alternative exists; required sort/cache/refresh hooks (ADR-002). Hooking itself is approved in principle.
-2. How new Windows builds become recognised: bundled offline maps only, or an opt-in one-time Microsoft symbol lookup (ADR-002).
+1. Interception layer and activation mechanism: accepted for now (ADR-002, 2026-11-29), to be revisited if needed. Still open: validation on the host's module identity and with Memory Integrity, the gate 3 items not run, and anti-cheat compatibility.
+2. How new Windows builds become recognised (ADR-002). Direction agreed 2026-11-29: maps published by a project workflow and fetched by a low-privilege helper; to be confirmed after the Phase 0A spike. This is the one planned exception to offline-by-default operation in §1. Signing, default setting, offline fallback and disclosure are open.
 3. ADR-008 details for the agreed simple policy: default value, administrator wording, behavior when off, service account and required privileges, threat model.
-4. Whether file layout acceleration passes correctness, compatibility and speed gates; whether to ship a second provider (ADR-001).
+4. Provider decided (ADR-001, option A, 2026-11-29). Still open: validation on physical NVMe and HDD, the host's build, ARM64 and Windows 10; a reparse tag source that sees WOF-hidden reparse points.
 5. Current-state re-query and complete link-set strategy, including fallback and stale directory-entry metadata; exact journal watermark/pending-work model. `FindFirstFileNameW` is a documented candidate for link enumeration and must be tested in Phase 0B.
 6. File reference normalization and data schema optimization (filename omission, link multiplicity); allocation metadata completeness and reparse/cloud semantics.
 7. IPC encoding, batch limits, refresh protocol, service/cache timeouts and invalidation subscription model.
 8. Target OS support matrix: exact Windows 11 builds, Windows 10 yes or no, ARM64 test hardware; installer and activation details; Native AOT feasibility; code signing and vendor compatibility testing process.
-9. Product name. `GPL-3.0-only` versus `GPL-3.0-or-later`.
+9. Product name.

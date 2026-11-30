@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  Explorer spike adapter DLL (foldersize-spike.dll). Built on any machine; loaded ONLY
+  inside the Hyper-V virtual machine through tests/explorer-spike/vm.ps1, after a
+  checkpoint. Never registered or loaded on the development host.
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{52F17240-9FF4-41ED-BD81-DFAFCF65AF22}</ProjectGuid>
+    <RootNamespace>adapter</RootNamespace>
+    <ProjectName>adapter</ProjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+  </PropertyGroup>
+  <Import Project="..\..\..\build\native.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <TargetName>foldersize-spike</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>..\core;..\third_party\detours\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <ModuleDefinitionFile>adapter.def</ModuleDefinitionFile>
+      <AdditionalDependencies>bcrypt.lib;version.lib;psapi.lib;shell32.lib;ole32.lib;oleaut32.lib;propsys.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="activation.h" />
+    <ClInclude Include="allow_list.h" />
+    <ClInclude Include="clsids.h" />
+    <ClInclude Include="hooks.h" />
+    <ClInclude Include="shell_objects.h" />
+    <ClInclude Include="telemetry.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="activation.cpp" />
+    <ClCompile Include="allow_list.cpp" />
+    <ClCompile Include="dllmain.cpp" />
+    <ClCompile Include="hooks.cpp" />
+    <ClCompile Include="private_heap.cpp" />
+    <ClCompile Include="property_keys.cpp" />
+    <ClCompile Include="shell_objects.cpp" />
+    <ClCompile Include="telemetry.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="adapter.def" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\core\core.vcxproj">
+      <Project>{8CF8A909-2DC2-4A29-BAFE-A2AD7263A26E}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\third_party\detours-lib.vcxproj">
+      <Project>{9B40C9DF-5D1D-4BE7-A0F8-ADD482E46AA2}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -1,0 +1,15 @@
+{
+  "utc": "2026-11-30T00:08:56.6572286Z",
+  "machine": "Hyper-V Generation 2 guest (results are virtual-machine results)",
+  "osBuild": "26300.9457",
+  "cpu": "AMD Ryzen 7 5700X 8-Core Processor",
+  "logicalProcessors": 8,
+  "memoryGB": 5.1,
+  "root": "S:\\",
+  "databaseDirectory": "C:\\FolderSizeFixtures\\db-bench (guest system disk)",
+  "sqlite": "Microsoft.Data.Sqlite 10.0.15, SQLitePCLRaw 2.1.13 (SQLite 3.53.x); WAL, synchronous=FULL",
+  "harnessCommit": "c030adf",
+  "harnessDirty": true,
+  "harnessSha256": "751AF4363FE085A716B9AC5738A23DEBCFE7BB55CD61FAD5374572F0AD8FF2DB",
+  "defenderRealTime": true
+}

@@ -1,0 +1,21 @@
+---
+# Test code only. Inherits the repository configuration and relaxes checks that the
+# test harness and its deliberately malformed inputs need:
+# - cert-err58-cpp / bugprone-throwing-static-initialization: tests register
+#   themselves from static initialisers; an allocation failure there ends the run.
+# - cppcoreguidelines-macro-usage: TEST_CASE and CHECK must capture __FILE__/__LINE__.
+# - cppcoreguidelines-avoid-non-const-global-variables: failure and note counters.
+# - cppcoreguidelines-pro-bounds-pointer-arithmetic,
+#   cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+#   cppcoreguidelines-pro-type-reinterpret-cast: tests build and corrupt PE and
+#   resource buffers byte by byte to prove the production parsers reject them.
+InheritParentConfig: true
+Checks: >
+  -cert-err58-cpp,
+  -bugprone-throwing-static-initialization,
+  -cppcoreguidelines-macro-usage,
+  -cppcoreguidelines-avoid-non-const-global-variables,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
+  -cppcoreguidelines-pro-type-reinterpret-cast
+...

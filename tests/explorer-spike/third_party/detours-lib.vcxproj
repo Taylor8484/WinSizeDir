@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  Static library built from Microsoft Detours v4.0.1 (MIT), fetched by
+  "spike.ps1 fetch-deps" into third_party\detours at commit
+  e4bfd6b03e50de46b47abfbd1e46b384f0c5f833. See THIRD-PARTY-NOTICES.md.
+
+  Only the in-process detouring core is compiled: detours.cpp, disasm.cpp and
+  modules.cpp. creatwth.cpp (process creation with an injected DLL), image.cpp
+  (binary rewriting) and uimports.cpp are deliberately excluded, so the spike
+  binary contains no code for loading a DLL into another process.
+
+  Third-party code is compiled at /W3 without warnings-as-errors; our own projects
+  keep /W4 /WX. The security options from native.props still apply.
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{9B40C9DF-5D1D-4BE7-A0F8-ADD482E46AA2}</ProjectGuid>
+    <RootNamespace>detourslib</RootNamespace>
+    <ProjectName>detours-lib</ProjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+  </PropertyGroup>
+  <Import Project="..\..\..\build\native.props" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;DETOURS_X64;DETOURS_64BIT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>detours\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="detours\src\detours.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="detours\src\detours.cpp" />
+    <ClCompile Include="detours\src\disasm.cpp" />
+    <ClCompile Include="detours\src\modules.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -1,0 +1,25 @@
+# Build output (all native and future managed builds write under out/)
+/out/
+bin/
+obj/
+*.obj
+*.pdb
+*.ilk
+*.iobj
+*.ipdb
+*.exp
+*.lib
+*.dll
+*.exe
+*.tlog
+*.lastbuildstate
+
+# Editor and IDE state
+.vs/
+*.user
+*.suo
+*.vcxproj.filters
+.vscode/
+
+# Third-party sources fetched at a pinned commit by the spike tooling
+/tests/explorer-spike/third_party/detours/
