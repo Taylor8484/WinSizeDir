@@ -14,10 +14,12 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FolderSize.Indexing\FolderSize.Indexing.csproj" />
+    <ProjectReference Include="..\..\src\FolderSize.Storage\FolderSize.Storage.csproj" />
   </ItemGroup>
 
 </Project>

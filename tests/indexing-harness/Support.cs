@@ -149,6 +149,10 @@ internal static partial class NativeMethods
     [LibraryImport("kernel32.dll")]
     private static partial IntPtr GetCurrentProcess();
 
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateHardLinkW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CreateHardLink(string fileName, string existingFileName, IntPtr securityAttributes);
+
     internal static IoCounters ReadIoCounters() =>
         GetProcessIoCounters(GetCurrentProcess(), out IoCounters c) ? c : default;
 }

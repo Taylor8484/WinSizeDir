@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using FolderSize.Tests.Shared;
+
 namespace FolderSize.Indexing.Tests;
 
 /// <summary>Builds entries for the sink tests.</summary>

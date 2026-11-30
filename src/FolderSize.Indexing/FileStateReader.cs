@@ -42,6 +42,28 @@ public sealed class FileStateReader : IDisposable
         }
     }
 
+    /// <summary>The identity of the file or directory at <paramref name="path"/>, without opening its data.</summary>
+    /// <param name="path">A full path.</param>
+    /// <param name="id">The identity on success.</param>
+    /// <param name="win32Error">The error on failure.</param>
+    /// <returns>True on success.</returns>
+    public static bool TryGetId(string path, out FileId128 id, out int win32Error)
+    {
+        id = default;
+        using SafeFileHandle handle = NativeMethods.CreateFile(
+            path, AttributeAccess, NativeMethods.FileShareAll, 0, NativeMethods.OpenExisting,
+            NativeMethods.FileFlagBackupSemantics | NativeMethods.FileFlagOpenReparsePoint, 0);
+        if (handle.IsInvalid)
+        {
+            win32Error = Marshal.GetLastPInvokeError();
+            return false;
+        }
+
+        (id, _) = DirectoryProvider.QueryId(handle);
+        win32Error = 0;
+        return true;
+    }
+
     /// <summary>Reads the current size and link count of <paramref name="id"/>.</summary>
     /// <param name="id">The file identifier.</param>
     /// <param name="state">The state when the call succeeds.</param>

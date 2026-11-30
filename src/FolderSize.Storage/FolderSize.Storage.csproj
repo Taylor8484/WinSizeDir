@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Per-volume SQLite index (SPEC §4, ADR-004). Dependencies are pinned to exact versions,
+    and the lock file pins every transitive package; licences and provenance are recorded
+    in THIRD-PARTY-NOTICES.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>FolderSize.Storage</RootNamespace>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FolderSize.Storage.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FolderSize.Indexing\FolderSize.Indexing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="[10.0.15]" />
+  </ItemGroup>
+
+</Project>

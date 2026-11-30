@@ -12,6 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\shared\Check.cs" Link="Check.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\FolderSize.Indexing\FolderSize.Indexing.csproj" />
   </ItemGroup>
 

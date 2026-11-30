@@ -5,6 +5,8 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
 
+using FolderSize.Tests.Shared;
+
 namespace FolderSize.Indexing.Tests;
 
 /// <summary>Tests for <see cref="DirectoryInfoParser"/> on synthetic buffers.</summary>
