@@ -118,6 +118,48 @@ public sealed class IndexStore : IDisposable
         return current;
     }
 
+    /// <summary>The entries stored directly under <paramref name="directory"/>, for diagnostics.</summary>
+    /// <param name="directory">The directory reference.</param>
+    /// <returns>Each entry's reference, name, kind, and stored logical and allocated size (null when unknown or no object).</returns>
+    public List<(ulong Reference, string Name, EntryKind? Kind, long? Logical, long? Allocated)> EntriesUnder(ulong directory)
+    {
+        using SqliteCommand c = _db.CreateCommand();
+        c.CommandText = "SELECT e.ref, e.name, o.kind, o.logical_size, o.allocated FROM entries e LEFT JOIN objects o ON o.ref = e.ref WHERE e.parent = $p ORDER BY e.name";
+        c.Parameters.AddWithValue("$p", FileReferences.ToStored(directory));
+        using SqliteDataReader r = c.ExecuteReader();
+        var list = new List<(ulong, string, EntryKind?, long?, long?)>();
+        while (r.Read())
+        {
+            list.Add((FileReferences.FromStored(r.GetInt64(0)), r.GetString(1), r.IsDBNull(2) ? null : (EntryKind)r.GetInt64(2),
+                r.IsDBNull(3) ? null : r.GetInt64(3), r.IsDBNull(4) ? null : r.GetInt64(4)));
+        }
+
+        return list;
+    }
+
+    /// <summary>The pending identities marked on <paramref name="directory"/> and whether it is recorded as failed, for diagnostics.</summary>
+    /// <param name="directory">The directory reference.</param>
+    /// <returns>Pending identities and the failure flag.</returns>
+    public (List<ulong> Pending, bool Failed) MarkersOn(ulong directory)
+    {
+        var pending = new List<ulong>();
+        using (SqliteCommand c = _db.CreateCommand())
+        {
+            c.CommandText = "SELECT ref FROM pending WHERE parent = $p";
+            c.Parameters.AddWithValue("$p", FileReferences.ToStored(directory));
+            using SqliteDataReader r = c.ExecuteReader();
+            while (r.Read())
+            {
+                pending.Add(FileReferences.FromStored(r.GetInt64(0)));
+            }
+        }
+
+        using SqliteCommand f = _db.CreateCommand();
+        f.CommandText = "SELECT COUNT(*) FROM failed_directories WHERE dir = $p";
+        f.Parameters.AddWithValue("$p", FileReferences.ToStored(directory));
+        return (pending, (long)f.ExecuteScalar()! > 0);
+    }
+
     /// <summary>Every directory's stored totals.</summary>
     /// <returns>Totals by directory reference.</returns>
     public Dictionary<ulong, Totals> AllTotals()

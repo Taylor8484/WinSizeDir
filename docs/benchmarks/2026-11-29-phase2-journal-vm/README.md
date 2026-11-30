@@ -18,6 +18,7 @@ The index databases were on the guest system disk, except in the self-exclusion 
 | `latency.json` | `latency --files 200 --interval-ms 50` | Time from a file's close to the commit of the batch that applied it |
 | `idle-index-elsewhere.json` | `idle --seconds 60` | Idle batches and CPU, with the index on another volume |
 | `idle-index-on-volume.json` | `idle --dir U:\fsindex --seconds 60` | The same, with the index on the monitored volume (self-exclusion) |
+| `soak-v-1.jsonl`, `soak-v-2.jsonl`, `soak-v-3.jsonl` | `converge --root V:\ --seed 101..119 --monitor-seconds 20` | 19 more convergence runs on an empty 32 GB volume with a 32 MB journal (the conditions of the one failed run), with diagnostics and a still-journal check; all exact |
 | `journal-sample-guest-c.json` | `journal-sample --root C:\ --seconds 60` | The guest's own `C:` journal: counts by reason only, no names |
 
 ## Results

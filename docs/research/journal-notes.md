@@ -54,14 +54,19 @@ Each of these is a case where the stored tree is temporarily behind the volume. 
 3. **A directory deleted while a child's move away from it is pending.** The child's subtree is an orphan until the move resolves; propagation stops there instead of failing.
 4. **A name taken by a new identity while the index still holds it for an old one** (rename, then reuse of the name). The old holder's entry is removed with its contribution, and the old identity becomes pending.
 5. **A directory reported with two names by a re-query,** caught mid-change. It is retried, not applied.
-6. **The same name reported twice for one file in a re-query.** It is kept once and counted: 73 times in one run of about 1,000 re-queried identities.
-   - **Possible cause** [A]: the file-reference filter matches the record number only, so a requested stale reference returns the record's new file as well. Not verified.
+6. **The same name reported twice for one file in a re-query.** It is kept once and counted, 59 to 194 times per run.
+   - **Cause, verified** with `filter-probe` [M]: the file-reference filter of `FSCTL_QUERY_FILE_LAYOUT` matches the **record number only**, not the sequence number.
+     - Asking for a made-up reference with the right record number and another sequence returns the current file.
+     - Asking for both returns it twice.
+     - A batch that names a deleted identity and the new file in its reused record therefore gets the new file twice.
+   - **Why the design is still correct.** States are keyed by the reference the query returns, not the one requested. A requested identity whose record now holds another file is not returned under its own reference, so it is a confirmed deletion.
+   - **Range order does not matter.** 604 live files across four sequence numbers were requested in full-reference order and in record-number order; all 604 came back both times [M].
 
 ### Convergence, crash, gap and reset
 
 | Test | Runs | Result |
 |---|---|---|
-| Churn during monitoring, then quiesce and compare with a fresh build (`converge`, 20–30 s of churn, about 1,000–2,000 operations) | 16 on the final code | **15 equal to a fresh build.** One early run (seed 3, 472 directories) had 3 directories differing, with nothing pending; the cause is **not found**, and it did not recur in 15 later runs |
+| Churn during monitoring, then quiesce and compare with a fresh build (`converge`, 20–30 s of churn, about 1,000–2,000 operations) | 35 on the final code (16 here, 19 in the soak below) | **34 equal to a fresh build.** One early run (seed 3, 472 directories) had 3 directories differing, with nothing pending; the cause is **not found**, and it did not recur in the 34 runs after it |
 | Churn during the initial build (500,000-file volume, 5.3 s build) | 8 of the above | All equal; 97–126 identities reconciled in 1–2 passes |
 | Monitor killed 30 times at random during churn (`crash-monitor`) | 1 | Invariant held after every kill; after restart and quiesce, 21,931 directories equal to a fresh build, 0 pending |
 | Gap: wrap the 1 MB journal while stopped (`gap-test`) | 1 | Detected as `EntriesDeleted` at monitor start; the rebuild equalled a fresh build |
@@ -74,6 +79,26 @@ Each of these is a case where the stored tree is temporarily behind the volume. 
 - **Idle cost.** 0 ms of process CPU over 60 s, because the monitor blocks in the journal read [M].
 - **Real-world sample.** The guest's own `C:` produced 15 records in 60 s while idle. Counts only [M].
 
+### Soak to chase the one failure (2026-11-29, after the Phase 2 commit)
+
+The comparison was strengthened in two ways:
+- **Diagnostics.** On any difference, it names every differing entry: which side holds it, both logical and allocated sizes, the file's size, allocation and link count now, and when the monitor last applied it. A directory whose entries agree but whose own counts differ is reported with its pending markers and failure flag.
+- **Still journal.** It checks that no journal record arrived after the index's own stored checkpoint, other than records for the excluded index directory. If one did, the index catches up and the comparison is repeated, up to three rounds. A change after the last catch-up, such as a scanner holding a file and so delaying its delete, would otherwise look like an index error.
+
+The first version of both was weaker, and the 19 soak runs below used it: entries were compared on logical size and kind only, and the still check covered only the time the fresh build ran, measured from a journal sample taken just before it. A review found these gaps; they were fixed afterwards. The soak result (no difference at all) does not depend on them.
+
+Checks of the fixed version [M], console output only:
+- **Injected error.** One file's stored allocation was raised by 4,096 bytes after quiesce, with its logical size right. The comparison found 11 differing directories (the two holding the file's two names and their ancestors) with the journal still. The diagnostics named the file under both names, stored 55/8192 against fresh 55/4096, matching the 4,096 bytes allocated now.
+- **Index on the monitored volume** (`--dir V:\fsindex`): the still check passed, since the index's own writes are excluded, and the run was exact.
+- **One normal run** (seed 120): exact, journal still.
+
+Results [M]:
+- **On an empty 32 GB test volume with a 32 MB journal,** the conditions of the failed run: 19 further runs (seeds 101–119), 20 s of churn each, **all exact**. The journal was still during the comparison in every run where that was checked.
+- **In total, 34 consecutive exact runs** since the failure, which therefore did not recur.
+- **Candidate causes ruled out:** the order of the filter's ranges, and duplicate names. Duplicates occur in every run, failing or not.
+- **Remaining candidates** [A]: the test race the still-journal check now guards against, which was never observed; or a difference in allocation or in unknown counts only, which the first diagnostics would not have named. The seed 3 run printed only directory totals, not kept, so it cannot tell these apart.
+- **The failing run** came straight after two runs that had crashed partway (before the fixes in this phase) on the same volume. That is noted, but not shown to matter.
+
 ## Unit tests
 
 - **`FolderSize.Indexing.Tests`: 40 pass.** They include 7 journal-record parser tests on synthetic and malformed buffers.
@@ -81,7 +106,7 @@ Each of these is a case where the stored tree is temporarily behind the volume. 
 
 ## Open points
 
-- **The one unexplained convergence failure** (seed 3, 3 directories). More soak runs, and a per-directory diff that names the identities involved, are the next step.
+- **The one unexplained convergence failure** (seed 3, 3 directories): not reproduced in 34 runs since, with diagnostics now in place to name the cause if it returns.
 - **Retry interval and batch parameters.** They are provisional (1 s to 5 min backoff, 500 ms window, 20,000 identities per batch) and not tuned under sustained heavy churn.
 - **Fallback rebuild interval.** For volumes where the layout query is unavailable (maintainer decision: periodic rebuilds); not built.
 - **Pending marker placement.** A pending identity marks the directory the journal named. When that directory is unknown, it marks the root, which is coarse.

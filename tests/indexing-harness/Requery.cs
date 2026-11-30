@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using FolderSize.Indexing;
+using FolderSize.Storage;
 
 namespace FolderSize.IndexingHarness;
 
@@ -89,6 +90,57 @@ internal static class Requery
             ["timings"] = timingRows,
         });
         return linkRows.All(r => (bool)r["sameNamesAndParents"]) && timingRows.All(r => (long)r["filesReturned"] == (int)r["files"]) ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Does the file-reference filter match the full reference or the record number only?
+    /// Re-queries one file by its real reference, then by its real reference plus a made-up
+    /// one with the same record number and another sequence number, and counts the entries.
+    /// </summary>
+    public static int FilterProbe(string volumeRoot, string path)
+    {
+        Privileges.Enable(Privileges.Backup, out _);
+        if (!FileStateReader.TryGetId(path, out FileId128 id, out int error))
+        {
+            throw new System.IO.IOException($"Cannot read the identity of the probe file: error {error}");
+        }
+
+        ulong real = id.Low;
+        ulong otherSequence = real ^ (1UL << 48);
+        var provider = new FileLayoutProvider();
+        var results = new Dictionary<string, object> { ["command"] = "filter-probe", ["reference"] = real.ToString("X16", CultureInfo.InvariantCulture) };
+        foreach ((string label, ulong[] refs) in new[] { ("real only", new[] { real }), ("other sequence only", new[] { otherSequence }), ("real and other sequence", new[] { real, otherSequence }) })
+        {
+            var sink = new NameCounter();
+            FileLayoutStats s = provider.Requery(volumeRoot, refs.OrderBy(r => r).ToArray(), sink, CancellationToken.None);
+            int names = sink.Names.Values.Sum(v => v.Count);
+            Console.WriteLine($"  {label,-26} files returned {s.Files}, names delivered {names}");
+            results[label] = new Dictionary<string, object> { ["filesReturned"] = s.Files, ["namesDelivered"] = names };
+        }
+
+        // Range order: live files with different sequence numbers, requested in full-reference
+        // order (sequence in the high bits) and in record-number order. Every requested file
+        // exists, so every one should come back.
+        var all = new NameCounter();
+        provider.Enumerate(volumeRoot, all, CancellationToken.None);
+        var live = all.Names.Keys.Where(r => (r & FileReferences.RecordNumberMask) >= 16).ToList();
+        var bySequence = live.GroupBy(r => r >> 48).OrderByDescending(g => g.Count()).Take(4).SelectMany(g => g.Take(250)).ToList();
+        Console.WriteLine($"  live files {live.Count}; sample {bySequence.Count} across sequence numbers {string.Join(", ", bySequence.Select(r => r >> 48).Distinct().OrderBy(x => x))}");
+        foreach ((string label, ulong[] order) in new[]
+        {
+            ("full-reference order", bySequence.OrderBy(r => r).ToArray()),
+            ("record-number order", bySequence.OrderBy(r => r & FileReferences.RecordNumberMask).ToArray()),
+        })
+        {
+            var sink = new NameCounter();
+            provider.Requery(volumeRoot, order, sink, CancellationToken.None);
+            int found = order.Count(r => sink.Names.ContainsKey(r));
+            Console.WriteLine($"  {label,-22} requested {order.Length}, returned {found}, missing {order.Length - found}");
+            results[label] = new Dictionary<string, object> { ["requested"] = order.Length, ["returned"] = found };
+        }
+
+        Program.Emit(results);
+        return 0;
     }
 
     /// <summary>Names and parents per file reference, for non-directory entries.</summary>

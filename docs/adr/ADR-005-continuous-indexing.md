@@ -56,7 +56,7 @@ The index must stay current after its initial build, without full rescans, and c
   - 25 storage tests, including pending transitions and name-reuse eviction;
   - a failure-injection model test over 35 seeds, the 5 in the routine run plus 30 more run once.
 - **Convergence under churn** [M]. Churn ran during the build and during monitoring, then quiesced, and the index was compared with a fresh build:
-  - **15 of 16 runs on the final code were equal.** One run had 3 of 472 directories differing; the cause is not found, and it did not recur in 15 later runs.
+  - **34 of 35 runs on the final code were equal.** One early run had 3 of 472 directories differing; the cause is not found, and it did not recur in the 34 runs after it, 19 of them on the conditions of the failed run.
   - **8 of those runs overlapped a 5.3 s build** of 500,000 files and were all equal.
 - **Crash, gap and reset** [M]:
   - 30 random kills of the monitor during churn: the invariant held after every kill, and the index converged after restart.
@@ -73,8 +73,8 @@ The index must stay current after its initial build, without full rescans, and c
 
 ## Known limitations
 
-- One unexplained convergence failure (see above).
-- Duplicate names in re-query output are handled, but their cause is unverified.
+- One unexplained convergence failure (see above), not reproduced in 34 later runs.
+- The layout re-query filter matches record numbers, not full references, which is why names can come back twice [M]. The state handling copes with it, because states are keyed by the reference returned. But the filter is not an identity check, and the design must keep treating it as a record lookup.
 - Tuning is open: batch window, batch size and retry backoff. Nothing was tested under sustained heavy churn, or at 5 to 10 million objects.
 - The fallback's periodic rebuild is not built.
 - Power loss during monitoring was not tested; the crash test killed the process only.
@@ -87,7 +87,7 @@ The index must stay current after its initial build, without full rescans, and c
 
 ## Acceptance gates
 
-1. **Quiescent convergence equals a fresh build:** met in 15 of 16 runs. **Not met** while the one failure is unexplained.
+1. **Quiescent convergence equals a fresh build:** 34 of 35 runs on the final code were exact [M]. The 34 runs after the one failure were all exact, 19 of them on the conditions of the failed run. The failure is still unexplained, so this gate is **not declared met**. Whether 34 clean runs with diagnostics in place are enough is the maintainer's call.
 2. **No lost updates under crash:** met, 30 kills [M].
 3. **Gap and reset detected, never skipped:** met [M].
 4. **No false completeness:** met by construction and the model tests [M]. Not independently audited.

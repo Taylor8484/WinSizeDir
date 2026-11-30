@@ -52,7 +52,7 @@ internal static class Phase2Commands
         var churn = new Churn(scratch, seed);
         churn.Start();
         using var stopChurn = new CancellationTokenSource();
-        Task churnTask = Task.Run(() => churn.Run(int.MaxValue, stopChurn.Token, TimeSpan.FromMilliseconds(1)));
+        Task churnTask = Task.Run(() => churn.Run(int.MaxValue, stopChurn.Token, TimeSpan.FromMilliseconds(pauseMs)));
 
         var clock = Stopwatch.StartNew();
         ReconciledBuild build = Reconciler.BuildAndPublish(root, directory, options);
@@ -60,10 +60,19 @@ internal static class Phase2Commands
 
         long batches = 0;
         long identities = 0;
+        var lastApplied = new Dictionary<ulong, (long Batch, double Seconds)>();
         using (IndexStore store = IndexStore.Open(directory.PathOf(directory.Current()!.Value)))
         using (var monitor = new JournalMonitor(root, store, new FileLayoutProvider(), options))
         {
-            monitor.BatchApplied += (_, b) => { batches++; identities += b.Identities; };
+            monitor.BatchApplied += (_, b) =>
+            {
+                batches++;
+                identities += b.Identities;
+                foreach (ulong r in b.AppliedReferences)
+                {
+                    lastApplied[r] = (batches, clock.Elapsed.TotalSeconds);
+                }
+            };
             using var stopMonitor = new CancellationTokenSource();
             Task monitorTask = Task.Run(() => monitor.Run(stopMonitor.Token));
             Thread.Sleep(TimeSpan.FromSeconds(monitorSeconds));
@@ -73,9 +82,23 @@ internal static class Phase2Commands
             stopMonitor.Cancel();
             monitorTask.Wait();
             Quiesce(monitor, store);
+
+            // Test of the diagnostics themselves: store a wrong allocation for one file, with
+            // its logical size right, so the stored index differs from a fresh build in
+            // allocation only, with the journal still. The diagnostics must name that entry.
+            if (o.Flag("inject-allocation-error"))
+            {
+                ulong victim = store.EntriesUnder(store.Root).Concat(store.Resolve(Path.GetFileName(scratch)) is ulong sc ? store.EntriesUnder(sc) : [])
+                    .First(e => e.Kind == EntryKind.File).Reference;
+                CurrentState real = CurrentState.Read(new FileLayoutProvider(), root, [victim]).Single();
+                store.Apply([real with { Allocated = (real.Allocated ?? 0) + 4096 }], store.Checkpoint);
+                Console.WriteLine($"  injected: allocation of {victim:X16} raised by 4096 bytes in the stored index");
+            }
         }
 
-        (int differing, int directories, long pending) = CompareWithFresh(root, dbDir, options);
+        (int differing, int directories, long pending, int compareRounds, bool journalStill) = CompareWhenStill(root, dbDir, options, lastApplied, clock);
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"  comparison rounds {compareRounds}; journal still during the final comparison: {journalStill}"));
         Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"  seed {seed}: build {buildSeconds:F1} s ({build.Attempts} attempt(s), {build.Passes} pass(es), {build.IdentitiesReconciled} reconciled), monitoring {batches} batches / {identities} identities, churn {churn.Counts.Values.Sum()} ops ({churn.Failures} failed); {directories} directories, {differing} differing from a fresh build, {pending} pending"));
         Program.Emit(new Dictionary<string, object>
@@ -93,8 +116,94 @@ internal static class Phase2Commands
             ["differingDirectories"] = differing,
             ["pendingAfterQuiesce"] = pending,
             ["duplicateNamesInRequeries"] = CurrentState.TotalDuplicateNames,
+            ["comparisonRounds"] = compareRounds,
+            ["journalStillDuringFinalComparison"] = journalStill,
         });
         return differing == 0 && pending == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Compares only at a quiet moment. "Still" means no journal record after the index's own
+    /// stored checkpoint, other than records for the excluded index directory: so a change
+    /// made at any time after the last catch-up (during clean-up or during the fresh build) is
+    /// caught, and the index's own database writes are not counted. When the journal was not
+    /// still and a difference showed up, the index catches up again, with the same recorder of
+    /// applied identities, and the comparison is repeated, at most three rounds.
+    /// </summary>
+    private static (int Differing, int Directories, long Pending, int Rounds, bool Still) CompareWhenStill(
+        string root, string dbDir, MonitorOptions options, Dictionary<ulong, (long Batch, double Seconds)> lastApplied, Stopwatch clock)
+    {
+        const int MaxRounds = 3;
+        var directory = new IndexDirectory(dbDir, Key);
+        (int, int, long) result = default;
+        bool still = false;
+        int round = 0;
+        while (round < MaxRounds)
+        {
+            round++;
+            long checkpoint;
+            ulong journalId;
+            using (IndexStore s = IndexStore.Open(directory.PathOf(directory.Current()!.Value)))
+            {
+                checkpoint = s.Checkpoint;
+                journalId = s.JournalId!.Value;
+            }
+
+            result = CompareWithFresh(root, dbDir, options, lastApplied, clock.Elapsed.TotalSeconds);
+            still = ForeignRecordsSince(root, journalId, checkpoint, options.ExcludedDirectories) == 0;
+            if (still || result.Item1 == 0 || round == MaxRounds)
+            {
+                break;
+            }
+
+            using IndexStore store = IndexStore.Open(directory.PathOf(directory.Current()!.Value));
+            using var monitor = new JournalMonitor(root, store, new FileLayoutProvider(), options);
+            monitor.BatchApplied += (_, b) => Record(lastApplied, b, clock);
+            Quiesce(monitor, store);
+        }
+
+        return (result.Item1, result.Item2, result.Item3, round, still);
+    }
+
+    private static void Record(Dictionary<ulong, (long Batch, double Seconds)> lastApplied, BatchInfo b, Stopwatch clock)
+    {
+        long batch = lastApplied.Count == 0 ? 1 : lastApplied.Values.Max(v => v.Batch) + 1;
+        foreach (ulong r in b.AppliedReferences)
+        {
+            lastApplied[r] = (batch, clock.Elapsed.TotalSeconds);
+        }
+    }
+
+    /// <summary>Journal records from <paramref name="from"/> to the end, not counting excluded directories or NTFS metadata.</summary>
+    private static long ForeignRecordsSince(string root, ulong journalId, long from, IReadOnlySet<ulong> excluded)
+    {
+        using var journal = new UsnJournal(root);
+        var counter = new ForeignCounter(excluded);
+        long cursor = from;
+        while (true)
+        {
+            UsnParseResult r = journal.Read(journalId, cursor, wait: false, counter)!.Value;
+            if (r.NextUsn == cursor)
+            {
+                return counter.Count;
+            }
+
+            cursor = r.NextUsn;
+        }
+    }
+
+    private sealed class ForeignCounter(IReadOnlySet<ulong> excluded) : IUsnRecordVisitor
+    {
+        public long Count { get; private set; }
+
+        public void OnRecord(in UsnRecord record)
+        {
+            bool metadata = (record.FileReference & FileReferences.RecordNumberMask) < 16 || (record.ParentFileReference & FileReferences.RecordNumberMask) < 16 && (record.ParentFileReference & FileReferences.RecordNumberMask) != 5;
+            if (!metadata && !excluded.Contains(record.ParentFileReference) && !excluded.Contains(record.FileReference))
+            {
+                Count++;
+            }
+        }
     }
 
     /// <summary>Child of <see cref="CrashMonitor"/>: monitors until killed.</summary>
@@ -464,7 +573,8 @@ internal static class Phase2Commands
         while (deadline.Elapsed < TimeSpan.FromSeconds(60));
     }
 
-    private static (int Differing, int Directories, long Pending) CompareWithFresh(string root, string dbDir, MonitorOptions options)
+    private static (int Differing, int Directories, long Pending) CompareWithFresh(
+        string root, string dbDir, MonitorOptions options, IReadOnlyDictionary<ulong, (long Batch, double Seconds)>? lastApplied = null, double endSeconds = 0)
     {
         var directory = new IndexDirectory(dbDir, Key);
         Dictionary<ulong, Totals> stored;
@@ -502,7 +612,67 @@ internal static class Phase2Commands
             Console.WriteLine($"    only in the stored index {d:X16}: {stored[d]}");
         }
 
+        if (differing > 0)
+        {
+            Diagnose(root, directory.PathOf(directory.Current()!.Value), fresh.PathOf(g), expected, stored, lastApplied, endSeconds);
+        }
+
         return (differing, expected.Count, pending);
+    }
+
+    /// <summary>
+    /// For every directory whose own entries differ between the stored index and a fresh build,
+    /// prints each differing entry: which side has it, both stored sizes, the file's size and
+    /// link count now, and when the monitor last applied that identity (fixture volumes only;
+    /// the names are the churn's generated names).
+    /// </summary>
+    private static void Diagnose(
+        string root, string storedPath, string freshPath, Dictionary<ulong, Totals> expected, Dictionary<ulong, Totals> stored,
+        IReadOnlyDictionary<ulong, (long Batch, double Seconds)>? lastApplied, double endSeconds)
+    {
+        using IndexStore s = IndexStore.Open(storedPath);
+        using IndexStore f = IndexStore.Open(freshPath);
+        using var reader = new FileStateReader(root);
+        var differs = new HashSet<ulong>(expected.Keys.Union(stored.Keys).Where(d => !stored.TryGetValue(d, out Totals a) || !expected.TryGetValue(d, out Totals b) || a != b));
+        int shown = 0;
+        foreach (ulong d in differs)
+        {
+            var mine = s.EntriesUnder(d).ToDictionary(e => (e.Reference, e.Name));
+            var theirs = f.EntriesUnder(d).ToDictionary(e => (e.Reference, e.Name));
+            var keys = mine.Keys.Union(theirs.Keys).Where(k =>
+                !mine.TryGetValue(k, out var a) || !theirs.TryGetValue(k, out var b) || a.Logical != b.Logical || a.Allocated != b.Allocated || a.Kind != b.Kind).ToList();
+            if (keys.Count == 0)
+            {
+                // Entries agree. If no child directory differs either, the difference is in
+                // this directory's own counts (unknown contributions, pending markers, failures):
+                // report those; otherwise it only inherits a child's difference.
+                bool childDiffers = mine.Values.Any(e => e.Kind == EntryKind.Directory && differs.Contains(e.Reference));
+                if (childDiffers)
+                {
+                    continue;
+                }
+
+                (List<ulong> pendingHere, bool failedHere) = s.MarkersOn(d);
+                Console.WriteLine($"    directory {d:X16}: entries agree, totals differ: stored {(stored.TryGetValue(d, out Totals st0) ? st0.ToString() : "missing")}, fresh {(expected.TryGetValue(d, out Totals fr0) ? fr0.ToString() : "missing")}; pending here {pendingHere.Count}{(pendingHere.Count > 0 ? " (" + string.Join(", ", pendingHere.Take(5).Select(p => p.ToString("X16", CultureInfo.InvariantCulture))) + ")" : string.Empty)}; recorded as failed: {failedHere}");
+            }
+            else
+            {
+                Console.WriteLine($"    directory {d:X16} has {keys.Count} differing entr{(keys.Count == 1 ? "y" : "ies")}:");
+                foreach ((ulong r, string name) in keys.Take(20))
+                {
+                    string side = mine.ContainsKey((r, name)) && theirs.ContainsKey((r, name)) ? "both" : mine.ContainsKey((r, name)) ? "stored only" : "fresh only";
+                    string now = reader.TryRead(new FileId128(r, 0), out FileState st, out int err) ? $"now {st.EndOfFile} bytes, allocated {st.AllocationSize}, {st.NumberOfLinks} links" : $"now unreadable (error {err})";
+                    string applied = lastApplied is not null && lastApplied.TryGetValue(r, out var la) ? $"last applied in batch {la.Batch} at {la.Seconds:F1} s (run ended {endSeconds:F1} s)" : "never applied by the monitor";
+                    string Show((ulong, string, EntryKind?, long?, long?)? e) => e is { } v ? $"{v.Item3} {v.Item4}/{v.Item5}" : "-";
+                    Console.WriteLine($"      {r:X16} '{name}' {side}: stored {Show(mine.TryGetValue((r, name), out var m) ? m : null)}, fresh {Show(theirs.TryGetValue((r, name), out var t) ? t : null)} (logical/allocated); {now}; {applied}");
+                }
+            }
+
+            if (++shown >= 10)
+            {
+                break;
+            }
+        }
     }
 
     /// <summary>Deleting a journal completes in the background (measured: creating at once fails with error 1178); wait for it.</summary>

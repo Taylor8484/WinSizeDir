@@ -49,6 +49,7 @@ internal static class Program
                 "index-compare" => StorageCommands.Compare(options),
                 "index-mutate" => StorageCommands.Mutate(options),
                 "journal-info" => Phase2Commands.JournalInfo(options),
+                "filter-probe" => Requery.FilterProbe(options.Require("root"), options.Require("path")),
                 "journal-sample" => Phase2Commands.JournalSample(options),
                 "converge" => Phase2Commands.Converge(options),
                 "monitor" => Phase2Commands.MonitorChild(options),
