@@ -12,6 +12,9 @@
 #   attach     Attach the VHDX again (cold-cache runs) and make sure it has -Letter.
 #   detach     Detach the VHDX.
 #   remove     Detach and delete the VHDX file.
+#   journal-create / journal-delete / journal-query
+#              Create, delete or show the USN journal of the fixture volume (Phase 2 tests;
+#              maintainer decision of 2026-11-29: test volumes only). Product code never does this.
 #
 # The expected totals are computed from the $Entries table below, not by reading the
 # volume, so they are an independent oracle for the providers (SPEC §5.1, §12).
@@ -20,7 +23,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet('create', 'populate', 'expected', 'attach', 'detach', 'remove')]
+    [ValidateSet('create', 'populate', 'expected', 'attach', 'detach', 'remove', 'journal-create', 'journal-delete', 'journal-query')]
     [string] $Command,
 
     [string] $Path = 'C:\FolderSizeFixtures\fixture.vhdx',
@@ -33,7 +36,12 @@ param(
 
     [string] $Label = 'FSFIXTURE',
 
-    [string] $Out
+    [string] $Out,
+
+    # journal-create: maximum size and allocation delta in bytes (fsutil usn createjournal m= a=).
+    [long] $JournalMax = 32MB,
+
+    [long] $JournalDelta = 4MB
 )
 
 Set-StrictMode -Version Latest
@@ -316,6 +324,22 @@ switch ($Command) {
     'expected' { Write-Expected }
     'attach' { Mount-FixtureVolume }
     'detach' { Dismount-FixtureVolume }
+    'journal-create' {
+        Assert-Elevated; Assert-FixtureVolume
+        & fsutil.exe usn createjournal "${Letter}:" "m=$JournalMax" "a=$JournalDelta"
+        if ($LASTEXITCODE -ne 0) { throw 'fsutil usn createjournal failed' }
+        & fsutil.exe usn queryjournal "${Letter}:"
+    }
+    'journal-delete' {
+        Assert-Elevated; Assert-FixtureVolume
+        & fsutil.exe usn deletejournal /d "${Letter}:"
+        if ($LASTEXITCODE -ne 0) { throw 'fsutil usn deletejournal failed' }
+        "Deleted the journal of ${Letter}:."
+    }
+    'journal-query' {
+        Assert-Elevated; Assert-FixtureVolume
+        & fsutil.exe usn queryjournal "${Letter}:"
+    }
     'remove' {
         Assert-Elevated
         if (Get-FixtureDisk) { Dismount-DiskImage -ImagePath $Path | Out-Null }

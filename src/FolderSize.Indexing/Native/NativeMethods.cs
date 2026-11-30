@@ -129,6 +129,27 @@ internal static partial class NativeMethods
         SafeFileHandle device, uint ioControlCode, void* inBuffer, uint inBufferSize, void* outBuffer, uint outBufferSize,
         out uint bytesReturned, IntPtr overlapped);
 
+    // USN journal (winioctl.h): FSCTL_QUERY_USN_JOURNAL = CTL_CODE(9, 61, METHOD_BUFFERED, FILE_ANY_ACCESS),
+    // FSCTL_READ_USN_JOURNAL = CTL_CODE(9, 46, METHOD_NEITHER, FILE_ANY_ACCESS). Only these two
+    // journal control codes are declared: the indexer never creates, resizes or deletes a journal.
+    internal const uint FsctlQueryUsnJournal = (9u << 16) | (61u << 2) | 0u;
+    internal const uint FsctlReadUsnJournal = (9u << 16) | (46u << 2) | 3u;
+    internal const int ErrorJournalDeleteInProgress = 1178;
+    internal const int ErrorJournalNotActive = 1179;
+    internal const int ErrorJournalEntryDeleted = 1181;
+    internal const int ErrorOperationAborted = 995;
+    internal const uint ThreadTerminate = 0x0001;
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    internal static partial IntPtr OpenThread(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint threadId);
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial uint GetCurrentThreadId();
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CancelSynchronousIo(IntPtr thread);
+
     internal const int ErrorMoreData = 234;
     internal const int ErrorHandleEof = 38;
     internal const uint FileNameNormalized = 0x0;

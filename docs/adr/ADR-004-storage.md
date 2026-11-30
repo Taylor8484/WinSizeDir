@@ -43,6 +43,14 @@ The service keeps a durable index per volume: identities, directory entries and 
 
 Volume identity is recorded as the volume serial only in Phase 1. A persistent volume GUID key, and checks for cloned, reformatted or reconnected volumes, are still to do [P].
 
+### Schema v2 (Phase 2, 2026-11-29)
+
+Schema version 2 adds a `pending` table and a `journal_id` meta key, and the checkpoint is now the journal cursor. A version 1 database is rebuilt, not migrated, as the schema rules require.
+
+- Each pending row adds one unknown contribution to the directory it names. Totals stay consistent and show incomplete until the identity is re-read.
+- `Verify` includes the pending markers.
+- The update path also handles states that arrive out of order: deferral, eviction of a stale name holder, adoption of children by a late directory, and propagation that stops at orphans. Each is described in `docs/research/journal-notes.md` [M].
+
 ## Trade-offs
 
 - **All names stored.** That costs space: 98.8 MB for 1.04 million short names [M]. Omitting file names (§4) could shrink it, but is not measured, and complete link-set reconciliation still needs a names-equivalent.

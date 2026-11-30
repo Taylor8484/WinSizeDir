@@ -23,6 +23,9 @@ public readonly record struct VerifyResult(long Directories, long Mismatches, lo
 /// <summary>Reads, recomputes and writes totals for one open index database.</summary>
 internal static class IndexReader
 {
+    /// <summary>What one unresolved identity adds to the directory the journal named for it: one unknown contribution.</summary>
+    public static readonly Totals PendingMarker = new(0, 0, 1, 1, 0);
+
     /// <summary>The root reference recorded in the database.</summary>
     public static ulong Root(SqliteConnection db) =>
         FileReferences.FromStored(long.Parse(Sqlite.GetMeta(db, Schema.Keys.RootRef) ?? throw new InvalidOperationException("No root recorded."), CultureInfo.InvariantCulture));
@@ -67,6 +70,16 @@ internal static class IndexReader
                     long? allocated = r.IsDBNull(4) ? null : r.GetInt64(4);
                     calculator.AddContribution(parent, Totals.OfEntry(kind, logical, allocated));
                 }
+            }
+        }
+
+        using (SqliteCommand pending = db.CreateCommand())
+        {
+            pending.CommandText = "SELECT parent FROM pending";
+            using SqliteDataReader r = pending.ExecuteReader();
+            while (r.Read())
+            {
+                calculator.AddContribution(FileReferences.FromStored(r.GetInt64(0)), PendingMarker);
             }
         }
 

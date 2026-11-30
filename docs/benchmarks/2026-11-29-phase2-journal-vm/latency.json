@@ -1,0 +1,1 @@
+{"command":"latency","files":200,"intervalMs":50,"applied":200,"latencyMs":{"min":19.3955,"p50":306.0465,"p95":556.8186,"p99":567.7828,"max":567.9837}}

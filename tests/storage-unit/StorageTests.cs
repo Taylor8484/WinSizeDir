@@ -335,16 +335,28 @@ internal static class StoreTests
         var dir = new IndexDirectory(temp.Path, "vol");
         using IndexStore store = IndexStore.Open(dir.PathOf(Helpers.BuildAndPublish(dir, model)));
 
-        // A directory with two names is impossible; the batch fails and nothing in it applies.
+        // Two new directories, each the other's parent, is impossible; the batch fails and
+        // nothing in it applies, the file included.
         ulong g = model.NewRef();
+        ulong x = model.NewRef();
+        ulong y = model.NewRef();
         var bad = new List<CurrentState>
         {
             new(g, true, EntryKind.File, 0x20, 0, 50, 0, [new Link(a, "g")]),
-            new(model.NewRef(), true, EntryKind.Directory, 0x10, 0, 0, 0, [new Link(a, "x"), new Link(a, "y")]),
+            new(x, true, EntryKind.Directory, 0x10, 0, 0, 0, [new Link(y, "x")]),
+            new(y, true, EntryKind.Directory, 0x10, 0, 0, 0, [new Link(x, "y")]),
         };
         Check.Throws<InvalidDataException>(() => store.Apply(bad, 99));
         Check.Equal(0L, store.Checkpoint);
         Check.Equal(100L, store.GetTotals(a)!.Value.Logical);
+        Check.True(store.Verify().IsConsistent);
+
+        // A directory reported with two names was caught mid-change: it waits as pending.
+        ulong z = model.NewRef();
+        ApplyResult r = store.Apply([new CurrentState(z, true, EntryKind.Directory, 0x10, 0, 0, 0, [new Link(a, "p"), new Link(a, "q")])], 100);
+        Check.Equal(1L, r.Deferred);
+        Check.Equal(1L, store.PendingCount);
+        Check.True(!store.GetTotals(a)!.Value.LogicalComplete);
         Check.True(store.Verify().IsConsistent);
     }
 
@@ -358,8 +370,13 @@ internal static class StoreTests
         model.Directories[b] = (a, "b");
         var dir = new IndexDirectory(temp.Path, "vol");
         using IndexStore store = IndexStore.Open(dir.PathOf(Helpers.BuildAndPublish(dir, model)));
+        // The stored tree says b is below a, so this move can only be right if a state for a
+        // directory between them is still unresolved: it waits as pending and shows incomplete.
         var move = new CurrentState(a, true, EntryKind.Directory, 0x10, 0, 0, 0, [new Link(b, "a")]);
-        Check.Throws<InvalidDataException>(() => store.Apply([move], 1));
+        store.Apply([move], 1);
+        Check.Equal(1L, store.PendingCount);
+        Check.True(!store.GetTotals(b)!.Value.LogicalComplete);
         Check.True(store.Verify().IsConsistent);
+        Check.Equal(model.Directories[a].Parent, Model.RootRef);
     }
 }

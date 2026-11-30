@@ -9,7 +9,7 @@ namespace FolderSize.Storage;
 internal static class Schema
 {
     /// <summary>Version of the tables below. A database with another version is rebuilt, never migrated in place.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>Version of the accounting rules (SPEC §6 as implemented by <c>AccountingRules</c>).</summary>
     public const int AccountingVersion = 1;
@@ -27,7 +27,11 @@ internal static class Schema
     //   failed  how many directories could not be read completely, itself included.
     //   A logical total is complete when unknown_logical = 0 and failed = 0. Counts, not
     //   flags, so an update can make a total complete again without a rescan.
-    // meta: volume identity, versions, checkpoint and status, as text key/value pairs.
+    // pending (schema 2): identities the journal named whose re-query failed. Each row adds
+    //   one unknown contribution to `parent` (and its ancestors) until it is resolved, so no
+    //   total that might be wrong is shown as complete. next_attempt is a UTC tick count.
+    // meta: volume identity, versions, checkpoint and status, as text key/value pairs. The
+    //   checkpoint is the next USN to read from the journal named by journal_id.
     public const string Create = """
         PRAGMA journal_mode = WAL;
         CREATE TABLE meta (
@@ -62,6 +66,13 @@ internal static class Schema
             dir   INTEGER PRIMARY KEY,
             error INTEGER NOT NULL
         ) STRICT;
+        CREATE TABLE pending (
+            ref           INTEGER PRIMARY KEY,
+            parent        INTEGER NOT NULL,
+            attempts      INTEGER NOT NULL CHECK (attempts >= 1),
+            next_attempt  INTEGER NOT NULL,
+            last_error    TEXT NOT NULL
+        ) STRICT;
         """;
 
     /// <summary>Indexes created after the bulk load, so the load does not maintain them row by row.</summary>
@@ -81,6 +92,7 @@ internal static class Schema
         public const string Checkpoint = "checkpoint";
         public const string Provider = "provider";
         public const string BuiltUtc = "built_utc";
+        public const string JournalId = "journal_id";
     }
 
     /// <summary>Values of <see cref="Keys.Status"/>.</summary>

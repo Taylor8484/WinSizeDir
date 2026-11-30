@@ -61,12 +61,18 @@ public sealed record CurrentState(
             states.Add(collector.States.TryGetValue(reference, out CurrentState? s) ? s : Deleted(reference));
         }
 
+        TotalDuplicateNames += collector.DuplicateNames;
         return states;
     }
+
+    /// <summary>How many times, in this process, a re-query reported the same name of a file twice.</summary>
+    public static long TotalDuplicateNames { get; private set; }
 
     private sealed class Collector : IIndexSink
     {
         public Dictionary<ulong, CurrentState> States { get; } = [];
+
+        public long DuplicateNames { get; private set; }
 
         public void OnRoot(FileId128 rootId, ulong volumeSerialNumber)
         {
@@ -78,7 +84,17 @@ public sealed record CurrentState(
             var link = new Link(FileReferences.FromFileId128(record.ParentId), new string(record.Name));
             if (States.TryGetValue(reference, out CurrentState? s))
             {
-                ((List<Link>)s.Links).Add(link);
+                // The same name reported twice for one file is one directory entry.
+                var links = (List<Link>)s.Links;
+                if (links.Contains(link))
+                {
+                    DuplicateNames++;
+                }
+                else
+                {
+                    links.Add(link);
+                }
+
                 return;
             }
 

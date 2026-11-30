@@ -19,6 +19,7 @@ internal static class TestRunner
         tests.AddRange(AccountingTests.All());
         tests.AddRange(AggregationTests.All());
         tests.AddRange(FileLayoutParserTests.All());
+        tests.AddRange(UsnRecordParserTests.All());
 
         int passed = 0;
         int failed = 0;

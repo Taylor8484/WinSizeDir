@@ -8,7 +8,7 @@ Contributors may draft or update an ADR as **proposed**. Only the maintainer mar
 | [ADR-002](ADR-002-explorer-integration.md) | Native Explorer integration mechanism | Accepted for now (maintainer, 2026-11-29; to be revisited if needed): `_GetSize` hook, overlay load point, DLL refuses to load outside Explorer. Build recognition and anti-cheat compatibility still open |
 | [ADR-003](ADR-003-service-runtime.md) | C#/.NET 10 LTS privileged Windows service; no kernel driver | Proposed (direction agreed) |
 | [ADR-004](ADR-004-storage.md) | SQLite WAL, per-volume databases, materialized folder totals | Proposed (direction agreed; schema v1, publish and updates built and crash-tested in Phase 1) |
-| [ADR-005](ADR-005-continuous-indexing.md) | USN journal monitoring with state-based updates | Proposed (direction agreed; reconciliation untested) |
+| [ADR-005](ADR-005-continuous-indexing.md) | USN journal monitoring with state-based updates | Proposed (Phase 2 built and tested in a VM; one unexplained convergence failure in 16 runs) |
 | [ADR-006](ADR-006-accounting.md) | Logical size accounting rules | Proposed (most §6 rows fixture-validated; mount points, placeholders, own-data exclusion open) |
 | [ADR-007](ADR-007-ipc.md) | Local named-pipe IPC | Proposed (direction agreed; protocol provisional) |
 | [ADR-008](ADR-008-disclosure-policy.md) | Privileged metadata disclosure policy and service identity | Open (direction agreed by maintainer, 2026-11-28; not accepted) |

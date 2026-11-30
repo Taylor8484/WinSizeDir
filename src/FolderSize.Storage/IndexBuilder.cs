@@ -21,9 +21,10 @@ namespace FolderSize.Storage;
 /// <param name="IndexMs">Time to build the secondary index after the load.</param>
 /// <param name="TotalsMs">Time to compute and write the totals.</param>
 /// <param name="VerifyMs">Time to verify the stored totals, or 0 when not verified.</param>
+/// <param name="NameConflicts">Entries skipped because their (directory, name) was already taken: only under churn during the enumeration.</param>
 public readonly record struct BuildResult(
     long Records, long Objects, long SizeConflicts, long FailedDirectories, long Orphans, long UnattachedEntries,
-    double LoadMs, double IndexMs, double TotalsMs, double VerifyMs);
+    double LoadMs, double IndexMs, double TotalsMs, double VerifyMs, long NameConflicts = 0);
 
 /// <summary>
 /// Builds a staging index from one provider run (SPEC §4, §5.4 steps 3 and 6). Records are
@@ -48,6 +49,7 @@ public sealed class IndexBuilder : IIndexSink, IDisposable
     private bool _haveRoot;
     private long _records;
     private long _conflicts;
+    private long _nameConflicts;
     private bool _finished;
 
     /// <summary>Creates a new staging database at <paramref name="path"/>, which must not exist.</summary>
@@ -76,7 +78,10 @@ public sealed class IndexBuilder : IIndexSink, IDisposable
         _conflict.CommandText = "UPDATE objects SET logical_size = NULL WHERE ref = $ref AND logical_size IS NOT $size";
         AddParameters(_conflict, "$ref", "$size");
         _insertEntry = _db.CreateCommand();
-        _insertEntry.CommandText = "INSERT INTO entries (parent, ref, name) VALUES ($parent, $ref, $name)";
+        // Under live churn an enumeration can see one name twice (the old holder before a rename
+        // and the new one after). The second is skipped and counted; the reconciliation passes
+        // re-read both identities from the journal.
+        _insertEntry.CommandText = "INSERT OR IGNORE INTO entries (parent, ref, name) VALUES ($parent, $ref, $name)";
         AddParameters(_insertEntry, "$parent", "$ref", "$name");
     }
 
@@ -123,7 +128,10 @@ public sealed class IndexBuilder : IIndexSink, IDisposable
         _insertEntry.Parameters["$parent"].Value = FileReferences.ToStored(parent);
         _insertEntry.Parameters["$ref"].Value = FileReferences.ToStored(reference);
         _insertEntry.Parameters["$name"].Value = new string(record.Name);
-        _insertEntry.ExecuteNonQuery();
+        if (_insertEntry.ExecuteNonQuery() == 0)
+        {
+            _nameConflicts++;
+        }
 
         _records++;
         if (++_inBatch >= BatchSize)
@@ -206,7 +214,7 @@ public sealed class IndexBuilder : IIndexSink, IDisposable
         long objects = IndexReader.Count(_db, "objects");
         _finished = true;
         return new BuildResult(_records, objects, _conflicts, _failures.Count, orphans.Count, unattached,
-            _load.Elapsed.TotalMilliseconds, indexMs, totalsMs, verifyMs);
+            _load.Elapsed.TotalMilliseconds, indexMs, totalsMs, verifyMs, _nameConflicts);
     }
 
     /// <summary>Closes the database. An unfinished staging database stays marked <see cref="Schema.Status.Staging"/>.</summary>

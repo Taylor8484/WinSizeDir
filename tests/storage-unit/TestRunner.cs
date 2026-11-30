@@ -36,6 +36,7 @@ internal static class TestRunner
         var tests = new List<(string Name, Action Body)>();
         tests.AddRange(BasicTests.All());
         tests.AddRange(StoreTests.All());
+        tests.AddRange(PendingTests.All());
         tests.AddRange(CrashTests.All());
 
         int passed = 0;
