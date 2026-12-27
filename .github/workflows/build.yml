@@ -72,17 +72,6 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $fixture = 'tests/indexing-harness/fixture.ps1'
           $script = 'tests/service-vm/service-vm.ps1'
-          # Temporary, to find out why "denied" can be listed here.
-          pwsh -NoProfile -File $fixture create
-          $PSNativeCommandUseErrorActionPreference = $false
-          pwsh -NoProfile -File $fixture populate
-          $PSVersionTable.PSVersion.ToString(); whoami.exe /user; whoami.exe /groups | Select-String 'S-1-5-32-544|Mandatory|S-1-5-18'
-          icacls.exe R:\fx\denied; icacls.exe R:\fx
-          'cmd:'; cmd.exe /c dir R:\fx\denied
-          '.NET:'; try { [IO.Directory]::GetFileSystemEntries('R:\fx\denied') } catch { "$_" }
-          'pwsh:'; try { Get-ChildItem R:\fx\denied -ErrorAction Stop | Out-Host } catch { "$_" }
-          whoami.exe /priv | Select-String Enabled
-          throw 'diagnosis only'
           foreach ($command in 'create', 'populate', 'journal-create') { pwsh -NoProfile -File $fixture $command }
           pwsh -NoProfile -File $script remove # Nothing to remove is fine.
           pwsh -NoProfile -File $script install
