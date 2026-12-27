@@ -25,6 +25,7 @@ internal static class FileLayoutParserTests
         yield return (nameof(RejectsCountBeyondChain), RejectsCountBeyondChain);
         yield return (nameof(DeliversNothingFromAMalformedEntry), DeliversNothingFromAMalformedEntry);
         yield return (nameof(DosAliasFlags), DosAliasFlags);
+        yield return (nameof(AcceptsThousandsOfStreamsOnOneFile), AcceptsThousandsOfStreamsOnOneFile);
     }
 
     private sealed class Collector : IFileLayoutVisitor
@@ -43,10 +44,12 @@ internal static class FileLayoutParserTests
 
     private sealed class Builder
     {
-        private readonly byte[] _buffer = new byte[4096];
+        private readonly byte[] _buffer;
         private int _used = FileLayoutParser.OutputHeaderSize;
         private int _lastFile = -1;
         private int _count;
+
+        public Builder(int size = 4096) => _buffer = new byte[size];
 
         public byte[] Buffer => _buffer;
 
@@ -239,6 +242,29 @@ internal static class FileLayoutParserTests
         var c = new Collector();
         Check.True(!FileLayoutParser.Parse(b.Buffer, b.Used, c).IsValid);
         Check.Equal(0, c.Events.Count);
+    }
+
+    private static void AcceptsThousandsOfStreamsOnOneFile()
+    {
+        // A file with more named streams than any fixed chain limit is still one valid entry,
+        // and the file after it is still delivered.
+        const int Streams = 6000;
+        var streams = new (uint Type, long Eof, long Alloc, string Id)[Streams];
+        streams[0] = (FileLayoutParser.AttributeData, 1000, 4096, string.Empty);
+        for (int i = 1; i < Streams; i++)
+        {
+            streams[i] = (FileLayoutParser.AttributeData, 1, 0, "s");
+        }
+
+        var b = new Builder(512 * 1024);
+        b.AddFile(0x40, 0x20, [("many.bin", 5, FileLayoutParser.NamePrimary)], streams);
+        b.AddFile(0x41, 0x20, [("next.bin", 5, FileLayoutParser.NamePrimary)], []);
+        var c = new Collector();
+        LayoutParseResult r = FileLayoutParser.Parse(b.Buffer, b.Used, c);
+        Check.True(r.IsValid);
+        Check.Equal(2, r.Files);
+        Check.Equal(1 + 1 + Streams + 1 + 3, c.Events.Count);
+        Check.Equal("name next.bin parent 5 flags 1", c.Events[^2]);
     }
 
     private static void DosAliasFlags()

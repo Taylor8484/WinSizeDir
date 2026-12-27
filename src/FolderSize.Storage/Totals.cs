@@ -11,18 +11,27 @@ namespace FolderSize.Storage;
 /// bytes, how many contributions are unknown for each, and how many directories failed.
 /// All arithmetic is checked; a value never goes negative.
 /// </summary>
+/// <remarks>
+/// Byte sums are 128 bits wide. A sparse file claims up to its volume's maximum file size at
+/// almost no cost, and counts once per hard link, so any user can push a 64-bit sum past its
+/// range. The sum stays exact, so removing such a file later leaves the right total, and one
+/// too large for a 64-bit size is reported as unknown (<see cref="LogicalComplete"/>).
+/// </remarks>
 /// <param name="Logical">Known logical bytes.</param>
 /// <param name="Allocated">Known allocated bytes.</param>
 /// <param name="UnknownLogical">Contributions whose logical size is unknown.</param>
 /// <param name="UnknownAllocated">Contributions whose allocation is unknown.</param>
 /// <param name="Failed">Directories that could not be read completely.</param>
-public readonly record struct Totals(long Logical, long Allocated, long UnknownLogical, long UnknownAllocated, long Failed)
+public readonly record struct Totals(Int128 Logical, Int128 Allocated, long UnknownLogical, long UnknownAllocated, long Failed)
 {
     /// <summary>Nothing.</summary>
     public static readonly Totals Zero;
 
-    /// <summary>True when the logical total is exact: nothing unknown and nothing failed below.</summary>
-    public bool LogicalComplete => UnknownLogical == 0 && Failed == 0;
+    /// <summary>True when the logical total is exact and can be shown: nothing unknown, nothing failed below, and within a 64-bit size.</summary>
+    public bool LogicalComplete => UnknownLogical == 0 && Failed == 0 && Logical <= long.MaxValue;
+
+    /// <summary>The logical total to show, or null when it is not <see cref="LogicalComplete"/>.</summary>
+    public long? LogicalSize => LogicalComplete ? (long)Logical : null;
 
     /// <summary>Adds two totals.</summary>
     /// <param name="a">The first.</param>

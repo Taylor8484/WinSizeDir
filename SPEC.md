@@ -36,7 +36,7 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 | ADR-005 | USN Journal monitoring and state-based incremental updates, transactional checkpoints | Agreed direction; Phase 2 built and tested in a VM (crash, gap, reset pass; 15 of 16 convergence runs exact, one unexplained) |
 | ADR-006 | Logical size per directory entry, avoid traversal of directory junctions/symlinks, retain allocation metadata | Proposed; most rows fixture-validated, mount points, placeholders and own-data exclusion open |
 | ADR-007 | Local authenticated asynchronous IPC using named pipes; no waiting on service from Explorer hooks | Agreed direction; protocol details provisional |
-| ADR-008 | Privileged metadata disclosure policy and service identity | **Direction agreed** (maintainer, 2026-11-28): administrator opt-in at install lets all interactive local users see totals; per-user filtering deferred. ADR and threat model not yet written; fail closed until accepted |
+| ADR-008 | Privileged metadata disclosure policy and service identity | **Direction agreed** (maintainer, 2026-11-28): administrator opt-in at install, off by default (2026-12-27), lets all interactive local users see totals; the service always checks that the caller may list the folder; per-user filtering deferred. ADR and threat model not yet written; fail closed until accepted |
 | ADR-009 | Anti-cheat compatibility, narrow process scope, no evasion, safe disable/uninstall | Agreed requirements; compatibility is unverified |
 | ADR-010 | MSI deployment (WiX candidate), signed releases, offline compatibility data | Proposed; installer/loading/signing choices pending |
 | ADR-011 | Open-source licensing | **Decided** (maintainer, 2026-11-28): GPL-3.0; variant `GPL-3.0-or-later` (maintainer, 2026-11-29) |
@@ -168,8 +168,8 @@ A single lead should coordinate interfaces and ADRs. Do not launch every phase i
 ## 16. Open decisions / questions before shipping
 
 1. Interception layer and activation mechanism: accepted for now (ADR-002, 2026-11-29), to be revisited if needed. Still open: validation on the host's module identity and with Memory Integrity, the gate 3 items not run, and anti-cheat compatibility.
-2. How new Windows builds become recognised (ADR-002). Direction agreed 2026-11-29: maps published by a project workflow and fetched by a low-privilege helper; to be confirmed after the Phase 0A spike. This is the one planned exception to offline-by-default operation in §1. Signing, default setting, offline fallback and disclosure are open.
-3. ADR-008 details for the agreed simple policy: default value, administrator wording, behavior when off, service account and required privileges, threat model.
+2. How new Windows builds become recognised (ADR-002). Direction agreed 2026-11-29: maps published by a project workflow and fetched by a low-privilege helper; to be confirmed after the Phase 0A spike. This is the one planned exception to offline-by-default operation in §1. Decided 2026-12-27: untested maps are off by default, and maps are signed through an offline root key. Signing details and the map format are open.
+3. ADR-008 details for the agreed simple policy (default off, 2026-12-27): administrator wording, behavior when off, service account and required privileges, threat model.
 4. Provider decided (ADR-001, option A, 2026-11-29). Still open: validation on physical NVMe and HDD, the host's build, ARM64 and Windows 10; a reparse tag source that sees WOF-hidden reparse points.
 5. Current-state re-query and complete link-set strategy, including fallback and stale directory-entry metadata; exact journal watermark/pending-work model. `FindFirstFileNameW` is a documented candidate for link enumeration and must be tested in Phase 0B.
 6. File reference normalization and data schema optimization (filename omission, link multiplicity); allocation metadata completeness and reparse/cloud semantics.

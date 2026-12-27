@@ -2,6 +2,20 @@
 
 Newest first. These override older text elsewhere; if you find a conflict, report it.
 
+## 2026-12-27
+
+Taken while working through a security review of the repository.
+
+| Topic | Decision | Still open |
+|---|---|---|
+| Untested compatibility maps (ADR-002) | A map the project has not tested does **not** activate by default; the user can opt in. Replaces the decision of 2026-11-29 that untested maps activate by default | Wording of the opt-in |
+| Map signing (ADR-002) | The maintainer holds a root key offline. It signs a short-lived key, which the map workflow uses. Replaces the self-generated key kept as a GitHub repository secret (2026-11-29) | Algorithm, lifetime of the short-lived key, renewal routine, revocation |
+| Disclosure (ADR-008) | The install-time setting that shows folder totals to all interactive local users defaults to **off**. Whatever the setting, the service checks that the caller may list the requested folder | Administrator wording, behaviour when off, threat model. A total can still include restricted descendants |
+| Index directory (ADR-004) | Protected creation and checks are written now, as a separate entry point for the service. The harness and tests keep using ordinary directories | — |
+| Failed re-queries (ADR-005) | A failed batch is split until the unreadable file is alone, instead of making the whole batch pending | — |
+| Continuous integration | GitHub Actions builds the managed code and runs its unit tests on Windows. The native Explorer code stays a manual check | — |
+| Vulnerability reports | GitHub private vulnerability reporting (`SECURITY.md`) | The maintainer must enable it in the repository settings |
+
 ## 2026-11-29
 
 | Topic | Decision | Still open |

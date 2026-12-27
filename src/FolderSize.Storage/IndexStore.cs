@@ -166,11 +166,11 @@ public sealed class IndexStore : IDisposable
     {
         var result = new Dictionary<ulong, Totals>();
         using SqliteCommand c = _db.CreateCommand();
-        c.CommandText = "SELECT dir, logical_total, allocated_total, unknown_logical, unknown_allocated, failed FROM totals";
+        c.CommandText = "SELECT dir, " + IndexReader.TotalsColumns + " FROM totals";
         using SqliteDataReader r = c.ExecuteReader();
         while (r.Read())
         {
-            result[FileReferences.FromStored(r.GetInt64(0))] = new Totals(r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5));
+            result[FileReferences.FromStored(r.GetInt64(0))] = IndexReader.TotalsAt(r, 1);
         }
 
         return result;
@@ -230,12 +230,13 @@ public sealed class IndexStore : IDisposable
     {
         ArgumentNullException.ThrowIfNull(states);
         failures ??= [];
-        if (states.Select(s => s.Reference).Distinct().Count() != states.Count)
+        var stateReferences = new HashSet<ulong>(states.Select(s => s.Reference));
+        if (stateReferences.Count != states.Count)
         {
             throw new ArgumentException("More than one state for the same reference.", nameof(states));
         }
 
-        if (failures.Any(f => states.Any(s => s.Reference == f.Reference)))
+        if (failures.Any(f => stateReferences.Contains(f.Reference)))
         {
             throw new ArgumentException("An identity cannot both have a state and have failed in one batch.", nameof(failures));
         }
@@ -264,33 +265,49 @@ public sealed class IndexStore : IDisposable
         // A directory has exactly one name. A re-query that reports another number caught the
         // directory mid-change; it is retried like a failed re-query, never applied.
         var deferred = new List<PendingFailure>();
-        foreach (CurrentState s in presentDirectories.Where(s => s.Links.Count != 1).ToList())
+        foreach (CurrentState s in presentDirectories.Where(s => s.Links.Count != 1))
         {
             deferred.Add(new PendingFailure(s.Reference, s.Links.Count > 0 ? s.Links[0].Parent : Root, $"the re-query reported {s.Links.Count} names for a directory", DateTime.UtcNow));
-            presentDirectories.Remove(s);
         }
 
+        presentDirectories.RemoveAll(s => s.Links.Count != 1);
+
+        // `waiting` holds the references still to apply, so "is the parent also in this batch
+        // and not applied yet" is one lookup, not a scan of the list for every directory.
+        var waiting = new HashSet<ulong>(presentDirectories.Select(s => s.Reference));
         while (presentDirectories.Count > 0)
         {
-            int before = presentDirectories.Count;
-            presentDirectories.RemoveAll(s =>
-                (run.IsDirectory(s.Links[0].Parent) || !presentDirectories.Any(o => o.Reference == s.Links[0].Parent))
-                && run.ApplyDirectory(s, stored[s.Reference]));
-            if (presentDirectories.Count == before)
+            List<CurrentState> remaining = [];
+            foreach (CurrentState s in presentDirectories)
             {
-                if (presentDirectories.All(s => presentDirectories.Any(o => o.Reference == s.Links[0].Parent)))
+                ulong parent = s.Links[0].Parent;
+                if ((run.IsDirectory(parent) || !waiting.Contains(parent)) && run.ApplyDirectory(s, stored[s.Reference]))
+                {
+                    waiting.Remove(s.Reference);
+                }
+                else
+                {
+                    remaining.Add(s);
+                }
+            }
+
+            if (remaining.Count == presentDirectories.Count)
+            {
+                if (remaining.All(s => waiting.Contains(s.Links[0].Parent)))
                 {
                     throw new InvalidDataException("The directories in this batch form a cycle.");
                 }
 
                 // What is left waits on directories outside this batch: it becomes pending.
-                foreach (CurrentState s in presentDirectories)
+                foreach (CurrentState s in remaining)
                 {
                     deferred.Add(new PendingFailure(s.Reference, s.Links[0].Parent, "the move waits for an unresolved directory above it", DateTime.UtcNow));
                 }
 
                 break;
             }
+
+            presentDirectories = remaining;
         }
 
         foreach (CurrentState s in others)
@@ -377,9 +394,9 @@ public sealed class IndexStore : IDisposable
                 // ancestors gain them, so the tree matches a recomputation.
                 Totals adopted = ChildrenTotals(s.Reference);
                 UpsertObject(s);
-                using (SqliteCommand t = Command("INSERT INTO totals (dir, logical_total, allocated_total, unknown_logical, unknown_allocated, failed) VALUES ($d, $l, $a, $ul, $ua, $f)"))
+                using (SqliteCommand t = Command(IndexReader.InsertTotals))
                 {
-                    IndexBuilder.AddParameters(t, "$d", "$l", "$a", "$ul", "$ua", "$f");
+                    IndexReader.AddTotalsParameters(t);
                     IndexReader.SetTotals(t, s.Reference, adopted);
                     t.ExecuteNonQuery();
                 }
@@ -537,10 +554,8 @@ public sealed class IndexStore : IDisposable
                 return;
             }
 
-            using SqliteCommand update = Command(
-                "UPDATE totals SET logical_total = logical_total + $l, allocated_total = allocated_total + $a, " +
-                "unknown_logical = unknown_logical + $ul, unknown_allocated = unknown_allocated + $ua, failed = failed + $f WHERE dir = $d");
-            IndexBuilder.AddParameters(update, "$d", "$l", "$a", "$ul", "$ua", "$f");
+            using SqliteCommand update = Command(IndexReader.AddToTotals);
+            IndexReader.AddTotalsParameters(update);
             ulong d = start;
             for (int depth = 0; ; depth++)
             {
@@ -614,7 +629,7 @@ public sealed class IndexStore : IDisposable
         {
             Totals sum = Totals.Zero;
             using (SqliteCommand c = Command(
-                "SELECT o.kind, o.logical_size, o.allocated, t.logical_total, t.allocated_total, t.unknown_logical, t.unknown_allocated, t.failed " +
+                "SELECT o.kind, o.logical_size, o.allocated, " + IndexReader.TotalsColumns + " " +
                 "FROM entries e LEFT JOIN objects o ON o.ref = e.ref LEFT JOIN totals t ON t.dir = e.ref WHERE e.parent = $p"))
             {
                 c.Parameters.AddWithValue("$p", FileReferences.ToStored(directory));
@@ -627,7 +642,7 @@ public sealed class IndexStore : IDisposable
                     }
                     else if ((EntryKind)r.GetInt64(0) == EntryKind.Directory)
                     {
-                        sum += r.IsDBNull(3) ? Totals.Zero : new Totals(r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7));
+                        sum += r.IsDBNull(3) ? Totals.Zero : IndexReader.TotalsAt(r, 3);
                     }
                     else
                     {

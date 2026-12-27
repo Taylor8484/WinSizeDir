@@ -26,6 +26,36 @@ internal static class IndexReader
     /// <summary>What one unresolved identity adds to the directory the journal named for it: one unknown contribution.</summary>
     public static readonly Totals PendingMarker = new(0, 0, 1, 1, 0);
 
+    /// <summary>The columns of a totals row, in the order <see cref="TotalsAt"/> reads them.</summary>
+    public const string TotalsColumns = "logical_low, logical_high, allocated_low, allocated_high, unknown_logical, unknown_allocated, failed";
+
+    /// <summary>Inserts a totals row; parameters as for <see cref="SetTotals"/>.</summary>
+    public const string InsertTotals = "INSERT INTO totals (dir, " + TotalsColumns + ") VALUES ($d, $ll, $lh, $al, $ah, $ul, $ua, $f)";
+
+    /// <summary>
+    /// Adds the parameters to a totals row. The right-hand sides all see the old values: the
+    /// sum of the low halves carries its top bit into the high half and keeps the rest. A
+    /// negative amount is split the same way (rounding down), so subtraction borrows.
+    /// </summary>
+    public const string AddToTotals =
+        "UPDATE totals SET " +
+        "logical_high = logical_high + $lh + ((logical_low + $ll) >> 62), logical_low = (logical_low + $ll) & 4611686018427387903, " +
+        "allocated_high = allocated_high + $ah + ((allocated_low + $al) >> 62), allocated_low = (allocated_low + $al) & 4611686018427387903, " +
+        "unknown_logical = unknown_logical + $ul, unknown_allocated = unknown_allocated + $ua, failed = failed + $f WHERE dir = $d";
+
+    private const int HalfBits = 62;
+    private const long LowMask = (1L << HalfBits) - 1;
+
+    /// <summary>Adds the parameters <see cref="SetTotals"/> fills.</summary>
+    public static void AddTotalsParameters(SqliteCommand command) =>
+        IndexBuilder.AddParameters(command, "$d", "$ll", "$lh", "$al", "$ah", "$ul", "$ua", "$f");
+
+    /// <summary>Reads the <see cref="TotalsColumns"/> that start at <paramref name="column"/>.</summary>
+    public static Totals TotalsAt(SqliteDataReader r, int column) => new(
+        ((Int128)r.GetInt64(column + 1) << HalfBits) + r.GetInt64(column),
+        ((Int128)r.GetInt64(column + 3) << HalfBits) + r.GetInt64(column + 2),
+        r.GetInt64(column + 4), r.GetInt64(column + 5), r.GetInt64(column + 6));
+
     /// <summary>The root reference recorded in the database.</summary>
     public static ulong Root(SqliteConnection db) =>
         FileReferences.FromStored(long.Parse(Sqlite.GetMeta(db, Schema.Keys.RootRef) ?? throw new InvalidOperationException("No root recorded."), CultureInfo.InvariantCulture));
@@ -109,8 +139,8 @@ internal static class IndexReader
 
         using SqliteCommand insert = db.CreateCommand();
         insert.Transaction = tx;
-        insert.CommandText = "INSERT INTO totals (dir, logical_total, allocated_total, unknown_logical, unknown_allocated, failed) VALUES ($d, $l, $a, $ul, $ua, $f)";
-        IndexBuilder.AddParameters(insert, "$d", "$l", "$a", "$ul", "$ua", "$f");
+        insert.CommandText = InsertTotals;
+        AddTotalsParameters(insert);
         foreach ((ulong dir, Totals t) in totals)
         {
             SetTotals(insert, dir, t);
@@ -118,12 +148,14 @@ internal static class IndexReader
         }
     }
 
-    /// <summary>Fills the parameters $d, $l, $a, $ul, $ua and $f.</summary>
+    /// <summary>Fills the parameters added by <see cref="AddTotalsParameters"/>.</summary>
     public static void SetTotals(SqliteCommand command, ulong dir, Totals t)
     {
         command.Parameters["$d"].Value = FileReferences.ToStored(dir);
-        command.Parameters["$l"].Value = t.Logical;
-        command.Parameters["$a"].Value = t.Allocated;
+        command.Parameters["$ll"].Value = (long)(t.Logical & LowMask);
+        command.Parameters["$lh"].Value = (long)(t.Logical >> HalfBits);
+        command.Parameters["$al"].Value = (long)(t.Allocated & LowMask);
+        command.Parameters["$ah"].Value = (long)(t.Allocated >> HalfBits);
         command.Parameters["$ul"].Value = t.UnknownLogical;
         command.Parameters["$ua"].Value = t.UnknownAllocated;
         command.Parameters["$f"].Value = t.Failed;
@@ -134,10 +166,10 @@ internal static class IndexReader
     {
         using SqliteCommand command = db.CreateCommand();
         command.Transaction = tx;
-        command.CommandText = "SELECT logical_total, allocated_total, unknown_logical, unknown_allocated, failed FROM totals WHERE dir = $d";
+        command.CommandText = "SELECT " + TotalsColumns + " FROM totals WHERE dir = $d";
         command.Parameters.AddWithValue("$d", FileReferences.ToStored(dir));
         using SqliteDataReader r = command.ExecuteReader();
-        return r.Read() ? new Totals(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4)) : null;
+        return r.Read() ? TotalsAt(r, 0) : null;
     }
 
     /// <summary>
@@ -153,12 +185,12 @@ internal static class IndexReader
         var seen = new HashSet<ulong>();
         using (SqliteCommand command = db.CreateCommand())
         {
-            command.CommandText = "SELECT dir, logical_total, allocated_total, unknown_logical, unknown_allocated, failed FROM totals";
+            command.CommandText = "SELECT dir, " + TotalsColumns + " FROM totals";
             using SqliteDataReader r = command.ExecuteReader();
             while (r.Read())
             {
                 ulong dir = FileReferences.FromStored(r.GetInt64(0));
-                var stored = new Totals(r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5));
+                Totals stored = TotalsAt(r, 1);
                 seen.Add(dir);
                 if (!stored.IsValid)
                 {

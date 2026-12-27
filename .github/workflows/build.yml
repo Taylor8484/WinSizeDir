@@ -1,0 +1,54 @@
+# Builds the managed solution and runs its unit tests on Windows. The native Explorer spike
+# is still checked by hand (tests/explorer-spike/spike.ps1 all).
+#
+# Uses no actions and no secrets: the public repository is fetched with git and the .NET SDK
+# comes from Microsoft's install script, so there is no third-party action to pin.
+name: build
+
+on:
+  push:
+  pull_request:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  managed:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+    steps:
+      - name: Fetch the commit
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init --quiet .
+          git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          git fetch --quiet --depth 1 origin $env:GITHUB_SHA
+          git checkout --quiet --detach FETCH_HEAD
+
+      - name: Install the pinned .NET SDK and the .NET 10 runtime
+        run: |
+          $dotnet = Join-Path $env:RUNNER_TEMP 'dotnet'
+          $script = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
+          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $script
+          & $script -JSonFile global.json -InstallDir $dotnet
+          & $script -Runtime dotnet -Channel 10.0 -InstallDir $dotnet
+          "DOTNET_ROOT=$dotnet" >> $env:GITHUB_ENV
+          $dotnet >> $env:GITHUB_PATH
+
+      - name: Restore with the lock files
+        run: dotnet restore FolderSize.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build FolderSize.slnx -c Debug --no-restore
+
+      - name: Indexing tests
+        run: dotnet run --project tests/indexing-unit -c Debug --no-build
+
+      - name: Storage tests
+        run: dotnet run --project tests/storage-unit -c Debug --no-build

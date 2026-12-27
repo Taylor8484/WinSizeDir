@@ -1,7 +1,7 @@
 # ADR-005: USN journal monitoring with state-based updates
 
 **Status:** Proposed (direction agreed; journal monitor, pending table and reconciled build built and tested in Phase 2)  
-**Last updated:** 2026-11-29  
+**Last updated:** 2026-12-27  
 **Specification:** docs/spec/continuous-indexing.md (§7), docs/spec/indexing.md (§5.4)  
 **Research notes:** docs/research/journal-notes.md · **Raw results:** docs/benchmarks/2026-11-29-phase2-journal-vm/
 
@@ -34,6 +34,7 @@ The index must stay current after its initial build, without full rescans, and c
 1. **The reader.** It queries and reads the journal on a read-only volume handle, with a blocking read while idle. It parses `USN_RECORD_V2` with bounds checks.
 2. **Batches.** A 500 ms window and at most 20,000 identities per batch. The touched identities are re-queried with the file layout filter and applied with the cursor in one transaction.
 3. **Pending table.** Failures are kept durably and retried with backoff from 1 s up to 5 min. Each pending identity marks its directory incomplete.
+   - When a query fails because of what it returned, the batch is halved until the file responsible is alone (2026-12-27; `BatchRequery`). At most 64 calls may fail per batch; the groups left then become pending whole. Errors that affect every file alike, such as a volume that cannot be opened, are not split.
 4. **Out-of-order states.** A state that cannot apply cleanly is deferred or evicted into the pending table rather than rejected:
    - a directory with an impossible name count;
    - a move under a still-stale part of the tree;
@@ -44,7 +45,7 @@ The index must stay current after its initial build, without full rescans, and c
 
 ## Trade-offs
 
-- **Coarse failures.** A failed re-query fails the whole batch's identities, because the layout query is one call. That is simple and safe, but coarse.
+- **Coarse failures in the initial build.** The layout query is all-or-nothing per call. Batches are split after a failure, but one malformed entry still fails an initial build. That is safe, but coarse.
 - **Coarse markers.** Pending markers on the root, used when the journal's parent is unknown, make the whole volume show incomplete until resolved.
 - **Seconds, not milliseconds.** The 500 ms window trades latency for fewer, larger transactions.
 
@@ -77,6 +78,7 @@ The index must stay current after its initial build, without full rescans, and c
 - The layout re-query filter matches record numbers, not full references, which is why names can come back twice [M]. The state handling copes with it, because states are keyed by the reference returned. But the filter is not an identity check, and the design must keep treating it as a record lookup.
 - Tuning is open: batch window, batch size and retry backoff. Nothing was tested under sustained heavy churn, or at 5 to 10 million objects.
 - The fallback's periodic rebuild is not built.
+- **Stopping relies on cancelling the read.** An idle monitor waits in a journal read that only new records or a cancel can end; the control code's timeout repeats rather than returning ([READ_USN_JOURNAL_DATA_V0](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-read_usn_journal_data_v0)) [D]. The cancel is repeated until the loop ends. Overlapped I/O would be the alternative if that proves unreliable.
 - Power loss during monitoring was not tested; the crash test killed the process only.
 
 ## Compatibility, security and licensing impact

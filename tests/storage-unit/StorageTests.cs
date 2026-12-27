@@ -50,7 +50,7 @@ internal static class Helpers
     {
         VerifyResult v = store.Verify();
         Check.True(v.IsConsistent);
-        foreach ((ulong d, (long logical, bool complete)) in model.ExpectedTotals())
+        foreach ((ulong d, (Int128 logical, bool complete)) in model.ExpectedTotals())
         {
             Totals? t = store.GetTotals(d);
             Check.True(t is not null);
@@ -109,7 +109,15 @@ internal static class BasicTests
 
     private static void TotalsArithmeticIsChecked()
     {
-        Check.Throws<OverflowException>(() => _ = new Totals(long.MaxValue, 0, 0, 0, 0) + new Totals(1, 0, 0, 0, 0));
+        Check.Throws<OverflowException>(() => _ = new Totals(0, 0, long.MaxValue, 0, 0) + new Totals(0, 0, 1, 0, 0));
+
+        // Byte sums stay exact past 64 bits, but are not offered as a size.
+        var most = new Totals(long.MaxValue, 0, 0, 0, 0);
+        var one = new Totals(1, 0, 0, 0, 0);
+        Check.Equal<long?>(long.MaxValue, most.LogicalSize);
+        Check.True(!(most + one).LogicalComplete);
+        Check.Equal<long?>(null, (most + one).LogicalSize);
+        Check.Equal(most, most + one - one);
         Check.True(!(Totals.Zero - new Totals(1, 0, 0, 0, 0)).IsValid);
     }
 

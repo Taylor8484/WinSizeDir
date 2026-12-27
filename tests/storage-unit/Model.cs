@@ -28,11 +28,14 @@ internal sealed class Model
     /// <summary>File → size (null = unknown) and its names.</summary>
     public Dictionary<ulong, (long? Size, List<Link> Links)> Files { get; } = [];
 
+    /// <summary>One new or changed file in this many claims a size near the 64-bit limit; 0 for none.</summary>
+    public int HugeOneIn { get; init; }
+
     public ulong NewRef() => (1UL << 48) | _nextRecord++;
 
     public Model Clone()
     {
-        var m = new Model(0) { _nextRecord = _nextRecord };
+        var m = new Model(0) { _nextRecord = _nextRecord, HugeOneIn = HugeOneIn };
         foreach ((ulong k, (ulong, string) v) in Directories)
         {
             m.Directories[k] = v;
@@ -77,9 +80,9 @@ internal sealed class Model
     }
 
     /// <summary>Expected logical total and completeness of every directory.</summary>
-    public Dictionary<ulong, (long Logical, bool Complete)> ExpectedTotals()
+    public Dictionary<ulong, (Int128 Logical, bool Complete)> ExpectedTotals()
     {
-        var result = new Dictionary<ulong, (long, bool)> { [RootRef] = (0, true) };
+        var result = new Dictionary<ulong, (Int128, bool)> { [RootRef] = (0, true) };
         foreach (ulong d in Directories.Keys)
         {
             result[d] = (0, true);
@@ -91,13 +94,14 @@ internal sealed class Model
             {
                 for (ulong? a = l.Parent; a is ulong x; a = x == RootRef ? null : Directories[x].Parent)
                 {
-                    (long logical, bool complete) = result[x];
+                    (Int128 logical, bool complete) = result[x];
                     result[x] = size is long s ? (checked(logical + s), complete) : (logical, false);
                 }
             }
         }
 
-        return result;
+        // More than a 64-bit size is never shown as complete.
+        return result.ToDictionary(p => p.Key, p => (p.Value.Item1, p.Value.Item2 && p.Value.Item1 <= long.MaxValue));
     }
 
     public List<ulong> AllDirectories() => [RootRef, .. Directories.Keys];
@@ -120,6 +124,9 @@ internal sealed class Model
 
     private long _nextName;
 
+    private long RandomSize() =>
+        HugeOneIn > 0 && _random.Next(HugeOneIn) == 0 ? long.MaxValue - _random.Next(3) : _random.Next(0, 100_000);
+
     private ulong RandomDirectory()
     {
         List<ulong> all = AllDirectories();
@@ -136,7 +143,7 @@ internal sealed class Model
 
         for (int i = 0; i < files; i++)
         {
-            Files[NewRef()] = (_random.Next(0, 100_000), [new Link(RandomDirectory(), Name())]);
+            Files[NewRef()] = (RandomSize(), [new Link(RandomDirectory(), Name())]);
         }
     }
 
@@ -157,14 +164,14 @@ internal sealed class Model
             case 1 or 2:
                 {
                     ulong f = NewRef();
-                    Files[f] = (_random.Next(0, 100_000), [new Link(RandomDirectory(), Name())]);
+                    Files[f] = (RandomSize(), [new Link(RandomDirectory(), Name())]);
                     return [f];
                 }
 
             case 3 when fileRefs.Count > 0:
                 {
                     ulong f = fileRefs[_random.Next(fileRefs.Count)];
-                    Files[f] = (_random.Next(5) == 0 ? null : _random.Next(0, 100_000), Files[f].Links);
+                    Files[f] = (_random.Next(5) == 0 ? null : RandomSize(), Files[f].Links);
                     return [f];
                 }
 
@@ -234,7 +241,7 @@ internal sealed class Model
                     ulong d = NewRef();
                     Directories[d] = (RandomDirectory(), Name());
                     ulong f = NewRef();
-                    Files[f] = (_random.Next(0, 100_000), [new Link(d, Name())]);
+                    Files[f] = (RandomSize(), [new Link(d, Name())]);
                     return [f, d];
                 }
 

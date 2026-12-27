@@ -16,6 +16,7 @@ The Size column represents logical file length, not physical disk usage. Define 
 | Other reparse points / cloud placeholders | Classify explicitly; never hydrate file contents; ordinary file placeholder logical length may count; unknown directory reparse tags do not trigger traversal; validate behavior before claiming coverage |
 | Alternate data streams | Excluded from v1 logical size; allocation metadata may include them if available and defined |
 | Sparse / compressed files | Logical length, not compressed physical allocation |
+| Totals above the largest signed 64-bit size | Unknown for that directory and its ancestors, never wrapped or capped; possible through sparse files and hard links |
 | Resident files | Real logical length; allocation semantics validated separately |
 | NTFS internal metadata | Exclude filesystem metadata from ordinary folder tree using validated rules |
 | Inaccessible objects | May exist in privileged index, but never disclose unauthorized aggregates; see ADR-008 |

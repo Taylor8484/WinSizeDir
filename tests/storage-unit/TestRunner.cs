@@ -37,6 +37,9 @@ internal static class TestRunner
         tests.AddRange(BasicTests.All());
         tests.AddRange(StoreTests.All());
         tests.AddRange(PendingTests.All());
+        tests.AddRange(HugeSizeTests.All());
+        tests.AddRange(BatchRequeryTests.All());
+        tests.AddRange(ProtectedDirectoryTests.All());
         tests.AddRange(CrashTests.All());
 
         int passed = 0;
