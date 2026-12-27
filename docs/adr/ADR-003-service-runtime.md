@@ -36,7 +36,7 @@ Made to have something to test; the maintainer has not accepted them.
 ## Open points and acceptance gates
 
 - Idle working set on a real-sized volume, against the 50 MB aspiration.
-- Service identity: repeat the test above on Windows 11.
+- Service identity: repeat on Windows 11, with `tests/service-vm/service-vm.ps1` in the test virtual machine.
 - A volume whose drive letter is reassigned while the service runs is not handled.
 
 ## Alternatives, trade-offs, limitations, rollback

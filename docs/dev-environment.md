@@ -46,6 +46,7 @@ These values change with Windows updates. Re-record them whenever they are used 
 | Registering a shell extension, loading any project DLL into Explorer, restarting Explorer | **Never** | Yes, after a checkpoint |
 | Attaching a debugger to Explorer | **Never** | Yes |
 | Elevated indexing harness against synthetic VHDX volumes | No (maintainer, 2026-11-29); a later host benchmark needs separate approval | Yes |
+| Installing the service with `tests\service-vm\service-vm.ps1` | No, the script refuses | Yes |
 | Any run alongside a protected game | **Never** | **Never** |
 
 ## Virtual machine for Explorer experiments
@@ -80,6 +81,21 @@ These values change with Windows updates. Re-record them whenever they are used 
 
 - Synthetic VHDX volumes, created by the fixture script from Phase 0B.
 - The host's real volumes are read only after the fixture comparison passes.
+
+## Trying the service in the virtual machine
+
+In an elevated PowerShell 7, from the repository. The script needs the fixture drive `R:` and only reads it.
+
+```powershell
+pwsh -File tests\indexing-harness\fixture.ps1 attach           # if R: is not there; "create" and "populate" if it never was
+pwsh -File tests\indexing-harness\fixture.ps1 journal-create   # if the drive has no change journal
+pwsh -File tests\service-vm\service-vm.ps1 install
+pwsh -File tests\service-vm\service-vm.ps1 check               # compares every fixture folder with its known total
+& 'C:\Program Files\FolderSize-VM\foldersize.exe' status
+pwsh -File tests\service-vm\service-vm.ps1 remove
+```
+
+The service does not start with Windows. GitHub Actions runs the same script on Windows Server 2025.
 
 ## Tools
 
