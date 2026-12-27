@@ -196,7 +196,7 @@ internal static partial class ServiceProgramTests
     {
         string[] before = Databases();
         Stop();
-        Check.Throws<TimeoutException>(() => Ask(Root));
+        Check.Throws<Win32Exception>(() => Ask(Root)); // No pipe at all.
         File.WriteAllBytes(Root + @"later\e.bin", new byte[777]);
         Start();
         WaitFor(Root + "later", new(FolderStatus.Ready, 777));
