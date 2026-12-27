@@ -16,15 +16,28 @@ The service runs as LocalSystem with unneeded privileges removed and a restricte
 
 ## Evidence
 
-None yet.
+The published, self-contained service program was installed and run on a GitHub Actions machine (Windows Server 2025, build 26100), indexing a 256 MB virtual disk (2026-12-27; `ServiceProgramWorks` in `tests/service-unit`) [M]:
+
+- **Identity.** LocalSystem, restricted service SID, `SeImpersonatePrivilege` declared. The token held only that and `SeChangeNotifyPrivilege`, which Windows never removes. Building, following changes, the folder check and database writes all worked, so backup privilege is not needed for them.
+- **Lifecycle.** It catches up after a stop and after being killed, rebuilds after the journal is replaced, answers nothing while there is no journal, and fails to start when its pipe name is taken.
+- **Log.** The event log entries contained none of the file or folder names used.
+- **Memory.** 37 MB working set shortly after the first build, on a nearly empty volume. This says little about a real one.
+
+## Provisional choices (2026-12-27)
+
+Made to have something to test; the maintainer has not accepted them.
+
+- **Windows service support** comes from `System.ServiceProcess.ServiceController` (maintainer agreed to the package).
+- **Test volumes only.** The program refuses any volume not labelled `FSFIXTURE` until ADR-008 is accepted.
+- **Settings.** Volumes and index folder are on the service's command line. The disclosure setting is `ShowTotalsToEveryone` (DWORD, exactly 1 is on) in `HKLM\SOFTWARE\FolderSize`.
+- **The index folder is created by whoever installs the service**, because the restricted service cannot create it [A].
+- **Failures** are retried after 1 second, doubling up to 5 minutes. A volume that may be stale answers nothing.
 
 ## Open points and acceptance gates
 
-- Idle working set measurement against the 50 MB aspiration.
-- Service identity: test the reduced LocalSystem identity on Windows.
-  - Declare the required privileges, so Windows removes the others from the token. Keep impersonation: the check in ADR-008 needs it.
-  - Backup privilege is probably not needed. The layout query worked as LocalSystem without it (ADR-001) [M]; only reparse-tag lookups and the fallback directory provider use it. Test before declaring it.
-  - `ProtectedDirectory` admits only SYSTEM and Administrators. A restricted service SID needs its own write access, or the service cannot write its index [A]. Both the class and the pipe can now admit that one SID (2026-12-27); not yet tried with a real restricted service.
+- Idle working set on a real-sized volume, against the 50 MB aspiration.
+- Service identity: repeat the test above on Windows 11.
+- A volume whose drive letter is reassigned while the service runs is not handled.
 
 ## Alternatives, trade-offs, limitations, rollback
 

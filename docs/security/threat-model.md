@@ -1,7 +1,7 @@
 # Threat model: service, pipe and Explorer adapter
 
-**Status:** Draft, 2026-12-27. Section 8 is decided. The pipe's controls are partly built and tested in GitHub Actions, with made-up totals; the rest are not built.  
-**Covers:** version 1 as specified in `SPEC.md`. The indexing, storage and pipe libraries exist; the service program, installer, map helper and product adapter do not.  
+**Status:** Draft, 2026-12-27. Section 8 is decided. The service and pipe controls are partly built and tested in GitHub Actions, on test volumes only; the rest are not built.  
+**Covers:** version 1 as specified in `SPEC.md`. The service program exists for test volumes; the installer, map helper and product adapter do not.  
 **Labels:** [M] measured by the project, [D] documented by Microsoft, [A] assumption or reasoning, to be tested.
 
 Controls are marked **Built**, **Planned** (required, not written) or **Open** (not decided).
@@ -63,7 +63,7 @@ flowchart LR
 | ID | Threat | Control | State |
 |---|---|---|---|
 | P1 | A user asks about a folder they may not list | The service opens the folder as the caller, with list access, and looks up the file ID from that handle (ADR-008). If impersonation fails, the request is refused | Built [M] |
-| P2 | A total reveals the size of files the caller may not list | The administrator's setting, off by default; administrators always see totals (decision 1). When on, this is an accepted risk: section 7, R1 | Built [M]; no installer or stored setting yet |
+| P2 | A total reveals the size of files the caller may not list | The administrator's setting, off by default; administrators always see totals (decision 1). When on, this is an accepted risk: section 7, R1 | Built, with a provisional registry value [M]; no installer yet |
 | P3 | The answer reveals whether a hidden folder exists | One answer for "not allowed", "does not exist" and "not indexed". A caller can learn the difference by opening the folder directly; the service must not add to it | Built [M] |
 | P4 | A path is swapped between the check and the lookup | One open, and only its handle is used afterwards. No second lookup by name | Built; not tested against a swap in progress |
 | P5 | A path is redirected: network path, device path, substituted drive, junction | Accept only absolute paths on a fixed drive. Drive letters resolve in the caller's own session while impersonating [A], so the handle's volume GUID must match an indexed volume. Open the folder itself, not a junction's target | Built, drive-letter paths only; substituted drives not tested |
@@ -88,8 +88,8 @@ flowchart LR
 | V3 | A user makes one file unreadable to block updates | The failing batch is split until the file is alone (ADR-005) | Built; not run against a real journal |
 | V4 | A user creates millions of files or constant changes | Bounded batches exist. Limits on database size, free disk space and rebuild frequency do not | Open |
 | V5 | A user makes other people's totals read as unknown | One such file marks every folder above it. Shown as unknown, never as a wrong size | Accepted: R3 |
-| V6 | The index folder is read, planted or redirected | Created for SYSTEM and Administrators only; an unsafe existing folder is refused (ADR-004) | Built; closed to a second real user [M]; not tried as SYSTEM |
-| V7 | Names in logs, or names that forge log lines or terminal output | No names in the service log. The command line escapes control and text-direction characters | Planned |
+| V6 | The index folder is read, planted or redirected | Created for SYSTEM and Administrators only; an unsafe existing folder is refused (ADR-004) | Built; closed to a second real user, and used by the restricted service [M] |
+| V7 | Names in logs, or names that forge log lines or terminal output | No names in the service log. The command line escapes control and text-direction characters | Service log built and checked [M]; the command line does not exist yet |
 | V8 | Names stay in the database after a file is deleted | Free database pages can still hold them [A]. Only administrators can read it. Uninstall offers to remove it | Accepted: R4 |
 | V9 | A volume that is easier to read than usual | On attached VHDX volumes, an unelevated process could list every name [M]. Windows allows that; the service adds nothing. Version 1 indexes fixed volumes only, and some external drives present themselves as fixed [A] | Open: which to index |
 
@@ -100,14 +100,14 @@ flowchart LR
 | M1 | A crafted or replayed map corrupts Explorer | Offline root key; short-lived signing key; untested maps off by default. Module hash, version and expiry inside the signature are proposed (ADR-002) | Planned |
 | M2 | A user replaces a map that other users' Explorers load | Installed maps sit where ordinary users cannot write. The adapter verifies the signature itself, whoever wrote the file | Planned |
 | M3 | The download helper is compromised | Low privilege, no access to the index, and no pipe rights beyond an ordinary user's. The service never parses downloads | Planned |
-| S1 | Program files or settings are changed by a user | Protected install folder; settings writable by administrators only; libraries loaded only from the install folder | Planned |
+| S1 | Program files or settings are changed by a user | Protected install folder; settings writable by administrators only; libraries loaded only from the install folder | Planned; the service can already keep its index with only the rights an installer would give it [M] |
 | S2 | A silent or repeated install turns the setting on | An unattended install leaves it off unless it is named explicitly. An upgrade keeps the current value | Planned |
-| S3 | A bug in the service gives an attacker its rights | Managed code, a small protocol, and a reduced identity: decision 3 | Planned |
+| S3 | A bug in the service gives an attacker its rights | Managed code, a small protocol, and a reduced identity: decision 3 | Built; tested on Windows Server 2025 [M], not on Windows 11 |
 | S4 | A faulty adapter crash-loops Explorer | The spike's crash breaker, with a count that survives restarts (ADR-002) | Planned |
 
 ### Findings that change earlier records
 
-1. **Backup privilege is probably not needed.** ADR-003 says the code needs it. The layout query worked as LocalSystem without it [M], and the P1 folder open runs as the caller. Only reparse-tag lookups and the fallback directory provider use it [M]. Leaving it out removes the right to read any file by name. It does not remove raw volume access.
+1. **Backup privilege is not needed for indexing.** Confirmed 2026-12-27: the service built and followed an index, including a folder only administrators may open, with impersonation as its only declared privilege [M]. What was known before: The layout query worked as LocalSystem without it [M], and the P1 folder open runs as the caller. Only reparse-tag lookups and the fallback directory provider use it [M]. Leaving it out removes the right to read any file by name. It does not remove raw volume access.
 2. **A restricted service SID conflicts with the protected index folder.** With that SID type, writes must also be allowed for the service SID or a few general ones ([SERVICE_SID_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_sid_info)) [D]. `ProtectedDirectory` grants only SYSTEM and Administrators, and refuses a folder that grants anyone else. The service could then not write its own index [A]. The class can now accept one service SID, tested without a real restricted service [M]. The pipe grants it as well, for the same reason.
 
 ## 7. Risks that remain
