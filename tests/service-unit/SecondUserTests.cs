@@ -49,7 +49,7 @@ internal static partial class SecondUserTests
             return;
         }
 
-        _password = "Aa1!" + RandomNumberGenerator.GetHexString(24);
+        _password = "Aa1!" + RandomNumberGenerator.GetHexString(10); // Above 14 characters "net user" stops to ask.
         Net("user", UserName, _password, "/add");
         try
         {
@@ -63,11 +63,8 @@ internal static partial class SecondUserTests
 
     private static void Net(params string[] arguments)
     {
-        // Answers the question net asks about passwords longer than 14 characters.
-        var start = new ProcessStartInfo("net.exe", arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo("net.exe", arguments) { RedirectStandardError = true };
         using Process process = Process.Start(start)!;
-        process.StandardInput.WriteLine("Y");
-        process.StandardInput.Close();
         string error = process.StandardError.ReadToEnd();
         process.WaitForExit();
         Check.True(process.ExitCode == 0, error);
