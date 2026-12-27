@@ -26,7 +26,11 @@ public sealed partial class IndexDirectory
     private readonly string _directory;
     private readonly string _key;
 
-    /// <summary>Uses <paramref name="directory"/> for the volume with key <paramref name="volumeKey"/>.</summary>
+    /// <summary>
+    /// Uses <paramref name="directory"/> for the volume with key <paramref name="volumeKey"/>, with
+    /// whatever permissions it has or inherits. For tests and the harness; anything that indexes
+    /// real data uses <see cref="OpenProtected"/>.
+    /// </summary>
     /// <param name="directory">The directory; created if needed.</param>
     /// <param name="volumeKey">A file-name-safe key for the volume (letters, digits, '-').</param>
     public IndexDirectory(string directory, string volumeKey)
@@ -40,6 +44,20 @@ public sealed partial class IndexDirectory
         _directory = Path.GetFullPath(directory);
         _key = volumeKey;
         Directory.CreateDirectory(_directory);
+    }
+
+    /// <summary>
+    /// The same, in a directory only SYSTEM and Administrators can use: created that way, or
+    /// refused if it exists and is not (see <see cref="ProtectedDirectory"/>). Needs elevation.
+    /// </summary>
+    /// <param name="directory">A full path on a local drive; its parent must exist.</param>
+    /// <param name="volumeKey">A file-name-safe key for the volume (letters, digits, '-').</param>
+    /// <returns>The index directory.</returns>
+    /// <exception cref="System.Security.SecurityException">The directory is not safe to use.</exception>
+    public static IndexDirectory OpenProtected(string directory, string volumeKey)
+    {
+        ProtectedDirectory.CreateOrVerify(directory);
+        return new IndexDirectory(directory, volumeKey);
     }
 
     /// <summary>Path of the pointer file.</summary>

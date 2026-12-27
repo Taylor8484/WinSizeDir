@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -161,11 +160,12 @@ public sealed class JournalMonitor : IDisposable
         _running = true;
         using CancellationTokenRegistration registration = cancellationToken.Register(() =>
         {
-            // Repeat until the reader has left the read: one cancel can arrive just before the
-            // call starts and be lost.
+            // Repeat until the loop has ended, however long the current batch takes: one cancel
+            // can arrive just before the call starts and be lost, and the read has no timeout
+            // of its own (its Timeout field only sets how often NTFS looks for new records).
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                for (int i = 0; i < 600 && _running; i++)
+                while (_running)
                 {
                     _journal.CancelPendingRead();
                     Thread.Sleep(50);
@@ -285,20 +285,16 @@ public sealed class JournalMonitor : IDisposable
         List<PendingFailure> failures = [];
         if (identities.Count > 0)
         {
-            try
+            BatchRequeryResult read = BatchRequery.Read(identities, group => CurrentState.Read(_provider, _volumeRoot, group));
+            states = read.States;
+
+            // Nothing is known now about the identities that could not be read. They become
+            // pending, the cursor still advances, and their directories show incomplete.
+            foreach ((ulong r, string reason) in read.Failed)
             {
-                states = CurrentState.Read(_provider, _volumeRoot, identities);
-            }
-            catch (Exception e) when (e is FileLayoutUnsupportedException or Win32Exception or IOException or InvalidOperationException)
-            {
-                // The whole re-query failed: nothing is known about these identities now. They
-                // become pending, the cursor still advances, and their directories show incomplete.
-                foreach (ulong r in identities)
-                {
-                    long attempts = due.TryGetValue(r, out PendingItem p) ? p.Attempts : 0;
-                    ulong parent = collector.Touched.TryGetValue(r, out ulong jp) ? jp : p.Parent;
-                    failures.Add(new PendingFailure(r, parent, e.Message, now + Backoff(attempts)));
-                }
+                long attempts = due.TryGetValue(r, out PendingItem p) ? p.Attempts : 0;
+                ulong parent = collector.Touched.TryGetValue(r, out ulong jp) ? jp : p.Parent;
+                failures.Add(new PendingFailure(r, parent, reason, now + Backoff(attempts)));
             }
         }
 
