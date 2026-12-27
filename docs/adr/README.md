@@ -11,7 +11,7 @@ Contributors may draft or update an ADR as **proposed**. Only the maintainer mar
 | [ADR-005](ADR-005-continuous-indexing.md) | USN journal monitoring with state-based updates | Proposed (Phase 2 built and tested in a VM; one unexplained convergence failure in 16 runs) |
 | [ADR-006](ADR-006-accounting.md) | Logical size accounting rules | Proposed (most §6 rows fixture-validated; mount points, placeholders, own-data exclusion open) |
 | [ADR-007](ADR-007-ipc.md) | Local named-pipe IPC | Proposed (direction agreed; protocol provisional) |
-| [ADR-008](ADR-008-disclosure-policy.md) | Privileged metadata disclosure policy and service identity | Open (direction agreed by maintainer, 2026-11-28; not accepted) |
+| [ADR-008](ADR-008-disclosure-policy.md) | Privileged metadata disclosure policy and service identity | Open (direction agreed by maintainer, 2026-11-28 and 2026-12-27; not accepted) |
 | [ADR-009](ADR-009-anti-cheat-compatibility.md) | Anti-cheat compatibility and system integrity | Proposed (requirements agreed; compatibility unverified) |
 | [ADR-010](ADR-010-deployment.md) | Deployment and signing | Proposed |
 | [ADR-011](ADR-011-licence.md) | Open-source licence | Decided by maintainer, 2026-11-28 |

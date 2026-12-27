@@ -1,7 +1,7 @@
 # ADR-007: Local named-pipe IPC
 
 **Status:** Proposed (direction agreed; protocol provisional)  
-**Last updated:** 2026-11-28  
+**Last updated:** 2026-12-27  
 **Specification:** docs/spec/ipc.md (§9)
 
 ## Context
@@ -19,6 +19,14 @@ None yet.
 ## Open points and acceptance gates
 
 Wire format, batch limits, refresh and invalidation model.
+
+The design must also cover:
+
+- Creating the first pipe instance exclusively, so another local process cannot take the pipe name first and pose as the service.
+- The adapter verifying the server's identity before it trusts an answer.
+- An explicit access control list, remote clients rejected, bounded messages and batches, and per-client rate limits (§9).
+- The adapter's response parser. It is C++ inside Explorer, so it needs the same bounds checks and malformed-input tests as `core/module_identity.cpp`.
+- Requests resolved as ADR-008 describes: the service opens the folder as the caller and looks up the file ID, never a name path in the database.
 
 ## Alternatives, trade-offs, limitations, rollback
 

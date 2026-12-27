@@ -110,4 +110,4 @@ Results [M]:
 - **Retry interval and batch parameters.** They are provisional (1 s to 5 min backoff, 500 ms window, 20,000 identities per batch) and not tuned under sustained heavy churn.
 - **Fallback rebuild interval.** For volumes where the layout query is unavailable (maintainer decision: periodic rebuilds); not built.
 - **Pending marker placement.** A pending identity marks the directory the journal named. When that directory is unknown, it marks the root, which is coarse.
-- **Batch atomicity.** A re-query failure fails the whole batch's identities, not just the failing one, because the layout query is all-or-nothing per call.
+- **Batch atomicity.** A re-query failure fails the whole batch's identities, not just the failing one, because the layout query is all-or-nothing per call. Superseded 2026-12-27: a failed batch is now split (ADR-005).

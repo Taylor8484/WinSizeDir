@@ -1,7 +1,7 @@
 # ADR-002: Native Explorer integration mechanism
 
 **Status:** Accepted by the maintainer on 2026-11-29: "Accepted for now but will revisit if needed." What is accepted is the recommendation below: the `CFSFolder::_GetSize` hook with its copy-operation guards, an icon overlay identifier as the load point with the DLL refusing to load outside `%WINDIR%\explorer.exe`, and `SHCNE_UPDATEITEM` refresh. Build recognition is unchanged by this acceptance: option C remains the agreed direction with its open details. Anti-cheat compatibility (ADR-009) is unverified; the maintainer will ask Riot. Hooking an undocumented Explorer function was approved in principle by the maintainer on 2026-11-28.  
-**Last updated:** 2026-11-29  
+**Last updated:** 2026-12-27  
 **Specification:** docs/spec/explorer-integration.md (§8)  
 **Research notes:** docs/research/explorer-spike-notes.md
 
@@ -106,12 +106,24 @@ Details decided by the maintainer, 2026-11-29:
 - Users are told that the hosting provider can see their network address when a map is fetched.
 - Bundled offline maps are the fallback when fetching is off or the project's hosting is unavailable.
 - While the machine has no map matching its module, the check is repeated about every 6 hours until one is found.
-- Maps are signed, for now, with a key the project generates itself and keeps as a GitHub repository secret, at no cost. The program verifies each map with the public key compiled into it. Whatever the scheme, the adapter still checks every address itself, so a valid signature is necessary and not sufficient [A].
-- A map that resolved and passed the static checks but has not been tested activates by default and is shown as untested. A setting restricts activation to tested builds only.
+- Whatever the signing scheme, the adapter still checks every address itself, so a valid signature is necessary and not sufficient [A].
+
+Decided by the maintainer, 2026-12-27, replacing two decisions of 2026-11-29 (a signing key kept as a repository secret, and untested maps active by default):
+
+- **Signing.** The maintainer holds a root key offline. It signs a short-lived key, which the map workflow uses. The program has the root public key compiled in and accepts a map only through an unexpired key the root has signed. Reason: any workflow run that can use a repository secret can sign with it, so one compromised account, workflow or third-party action could publish a map to every user indefinitely.
+- **Untested maps.** A map that resolved and passed the static checks but has not been tested is shown as untested and does not activate unless the user opts in. The cost is accepted: sizes stay blank after a Windows update until the new build has been tested. Reason: a wrong map could crash-loop Explorer for every user at once.
+
+Why maps need this care: a map supplies the addresses that are patched inside `explorer.exe`, and the vftable addresses the hook uses to decide that an object pointer is safe to use. A crafted map can therefore corrupt memory inside Explorer.
+
+Proposed for the map format and the product adapter, not yet decided:
+
+- Sign the module's SHA-256 together with the addresses, a map version and an expiry, so an old or mismatched map cannot be replayed.
+- Include a hash of the first bytes of each target function, checked before patching. It catches a wrong address that still lies in an executable section.
+- Carry over the spike's crash-loop breaker (`activation.cpp`, `CheckCrashBreaker`), with a counter that survives restarts.
 
 Open details, not decided:
 
-- **Signing details.** Algorithm (ECDSA P-256 is the candidate), restricting the secret to the map workflow on the protected branch, a second offline-held backup key for rotation, and whether a third-party signing service replaces the self-generated key later.
+- **Signing details.** Algorithm (ECDSA P-256 is the candidate), lifetime and renewal of the short-lived key, restricting it to the map workflow on the protected branch, revocation, and a second offline root for backup.
 - **Check triggers.** Exact retry interval and backoff. Computer start alone can miss cases: with Fast Startup a shutdown does not restart services [A, to verify]. A further candidate trigger is a report from the adapter of an unknown identity.
 - **Module changes without a restart.** Ordinary updates replace an in-use system DLL at restart [A, to verify]. Hotpatch updates on eligible enterprise editions change code in running processes without one [D, to cite]; their effect on resolved addresses is unknown [P].
 - **Obtaining new module builds.** How the workflow learns that a new build exists and gets the file and its symbols, and how soon after release Microsoft's symbols are available.
@@ -199,11 +211,15 @@ All [M]; steps, logs and DLL hashes are in `docs/research/explorer-spike-notes.m
 - The supported route was tested at one registry location only. The documented, extension-keyed location has no form for folders [D] and was not tested.
 - The spike adapter does not log its queue-full and busy counts.
 - ARM64 has not been looked at.
+- **Threads created during installation.** The adapter lists the process's threads and then suspends them (`adapter/hooks.cpp`). A thread created in between keeps running while the targets are patched. This is a known limit of the Detours approach; installing as early as possible in the process's life narrows it.
+- **Cache key.** The spike keys its cache on a path uppercased with the invariant locale (`core/path_key.cpp`). NTFS uses its own upper-case table, and one folder can have several paths (short names, junctions, substituted drives). The product should key on the identity the service returns.
 
 ## Compatibility, security and licensing impact
 
 - **Compatibility.** Every candidate other than 2b uses undocumented functions and needs per-identity validation. Unknown identities must leave Explorer unchanged (§8).
 - **Security and anti-cheat.** Any in-process interception changes Explorer's memory. This is unverified for anti-cheat compatibility (ADR-009). Process scope must be proven (gate 3). External injection is excluded.
+- **Overlay load point.** Registration is machine-wide, so elevated programs and other users' programs also try to load the DLL. That is safe only while the DLL is in a directory only administrators can write, is registered under HKLM and never per user, and `DllMain` does no more than its path check. Open: whether the product also stays inert in an elevated `explorer.exe`, which passes that check.
+- **Detours version.** The pinned v4.0.1 tag dates from 2018. Before the product adapter is written, check whether later upstream fixes matter, and repeat the licence check in `THIRD-PARTY-NOTICES.md` for the commit chosen.
 - **Licensing.** Microsoft Detours v4.0.1 (MIT) is pinned, fetched and statically linked into the spike adapter only (`THIRD-PARTY-NOTICES.md`). No reference code is reused.
 
 ## Open points and acceptance gates

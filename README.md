@@ -61,6 +61,8 @@ dotnet run --project tests/storage-unit -c Debug --no-build
 pwsh -NoProfile -File tests\explorer-spike\spike.ps1 all
 ```
 
+GitHub Actions builds the C# code and runs both unit-test projects on Windows for every push. Run the storage tests from an elevated prompt to include the index directory permission tests; otherwise they are reported as not checked. The native code is only checked by hand.
+
 The project files still use `FolderSize`, the name the code had before the repository was created.
 
 Don't load the Explorer adapter or run the elevated indexing harness on a machine you care about. Use a throwaway Hyper-V VM and the synthetic VHDX volumes; [docs/dev-environment.md](docs/dev-environment.md) explains the setup.

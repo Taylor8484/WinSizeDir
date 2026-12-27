@@ -3,8 +3,8 @@
   <!--
     Tests for FolderSize.Storage: identity encoding, totals arithmetic, builds, publish,
     state-based updates against an in-memory model, and crash/recovery runs in which a
-    child copy of this program is killed at random points. Non-elevated; works in a
-    temporary directory only.
+    child copy of this program is killed at random points. Works in a temporary directory,
+    and, when elevated, in a new directory under %ProgramData% (ProtectedDirectoryTests).
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

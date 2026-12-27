@@ -1,7 +1,7 @@
 # ADR-004: SQLite WAL, per-volume databases, materialized folder totals
 
 **Status:** Proposed (direction agreed; schema v1, publish mechanism and state-based update built and tested in Phase 1)  
-**Last updated:** 2026-11-29  
+**Last updated:** 2026-12-27  
 **Specification:** docs/spec/storage.md (§4)  
 **Research notes:** docs/research/storage-notes.md · **Raw results:** docs/benchmarks/2026-11-29-phase1-index-vm/
 
@@ -78,6 +78,7 @@ Schema version 2 adds a `pending` table and a `journal_id` meta key, and the che
 
 - **Licensing.** Microsoft.Data.Sqlite (MIT) and SQLitePCLRaw (Apache-2.0) with SQLite (public domain), all GPL-3.0-compatible. One provenance gap is recorded: there is no upstream tag for SQLitePCLRaw 2.1.13.
 - **Security.** The database holds every directory and file name on the volume, so the ACL-protected location of SPEC §4 is required before real data is indexed outside tests. Phase 1 used test directories only.
+- **Protected directory (2026-12-27).** `IndexDirectory.OpenProtected` creates the directory for SYSTEM and Administrators only, with inheritance off. It refuses an existing directory that is not already like that, has another owner, contains a reparse point or anything another user owns or can use, or lies under a parent another user could replace. It never repairs one, because its contents may have been planted. The service must use it; the plain constructor is for tests and the harness. The parent must exist, so `%ProgramData%\FolderSize` and `Indexes` are each created this way in turn. The checks pass on an elevated Windows runner in GitHub Actions, commit `94581dd` [M]; not tried with a second real user or as SYSTEM.
 
 ## Acceptance gates
 

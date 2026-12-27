@@ -7,6 +7,8 @@ Part of the FolderSize specification. `SPEC.md` holds scope, the decision regist
 ### Privileged service and disclosure (direction agreed; ADR-008 not yet accepted)
 
 > **Maintainer decision, 2026-11-28:** version 1 uses a simple policy. An administrator explicitly chooses at install time whether all interactive local users may see full folder totals. Per-user permission filtering is deferred. This is a fourth option beside the three listed below. ADR-008 must still document the threat model, the setting's default, the wording shown to the administrator, and behavior when the setting is off. The interim development rule below stays in force until ADR-008 is accepted.
+>
+> **Maintainer decision, 2026-12-27:** the setting defaults to off, and the service always checks that the caller may list the requested folder (ADR-008).
 
 A service installed by an administrator may use elevated privileges to obtain volume metadata, including objects that a normal user cannot access. This is not permission to disclose that metadata. Checking the requested folder's ACL alone is insufficient: its total can reveal restricted descendants. A full privileged aggregate is not automatically the same as the aggregate a caller could calculate.
 
