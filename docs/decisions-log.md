@@ -14,7 +14,7 @@ Taken while working through a security review of the repository and the threat m
 | Setting off (ADR-008) | Administrators still see totals, elevated or not; other users see blanks | — |
 | Setting on (ADR-008) | Everyone signed in to a desktop sees totals, including through Remote Desktop | — |
 | Installer wording (ADR-008) | The text in `docs/security/threat-model.md`, section 8 | — |
-| Service identity (ADR-003, ADR-008) | LocalSystem with unneeded privileges removed and a restricted service SID | Testing on Windows; whether backup privilege is needed; `ProtectedDirectory` must accept the service SID |
+| Service identity (ADR-003, ADR-008) | LocalSystem with unneeded privileges removed and a restricted service SID | Testing on Windows; whether backup privilege is needed |
 | Index directory (ADR-004) | Protected creation and checks are written now, as a separate entry point for the service. The harness and tests keep using ordinary directories | — |
 | Failed re-queries (ADR-005) | A failed batch is split until the unreadable file is alone, instead of making the whole batch pending | — |
 | Continuous integration | GitHub Actions builds the managed code and runs its unit tests on Windows. The native Explorer code stays a manual check | — |

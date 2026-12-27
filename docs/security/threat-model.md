@@ -1,7 +1,7 @@
 # Threat model: service, pipe and Explorer adapter
 
-**Status:** Draft, 2026-12-27. Section 8 is decided; the controls are not built or tested.  
-**Covers:** version 1 as specified in `SPEC.md`. The indexing and storage libraries exist; the service, pipe, installer, map helper and product adapter do not.  
+**Status:** Draft, 2026-12-27. Section 8 is decided. The pipe's controls are partly built and tested in GitHub Actions, with made-up totals; the rest are not built.  
+**Covers:** version 1 as specified in `SPEC.md`. The indexing, storage and pipe libraries exist; the service program, installer, map helper and product adapter do not.  
 **Labels:** [M] measured by the project, [D] documented by Microsoft, [A] assumption or reasoning, to be tested.
 
 Controls are marked **Built**, **Planned** (required, not written) or **Open** (not decided).
@@ -62,21 +62,21 @@ flowchart LR
 
 | ID | Threat | Control | State |
 |---|---|---|---|
-| P1 | A user asks about a folder they may not list | The service opens the folder as the caller, with list access, and looks up the file ID from that handle (ADR-008). If impersonation fails, the request is refused | Planned |
-| P2 | A total reveals the size of files the caller may not list | The administrator's setting, off by default; administrators always see totals (decision 1). When on, this is an accepted risk: section 7, R1 | Planned |
-| P3 | The answer reveals whether a hidden folder exists | One answer for "not allowed", "does not exist" and "not indexed". A caller can learn the difference by opening the folder directly; the service must not add to it | Planned |
-| P4 | A path is swapped between the check and the lookup | One open, and only its handle is used afterwards. No second lookup by name | Planned |
-| P5 | A path is redirected: network path, device path, substituted drive, junction | Accept only absolute local paths or a volume GUID with a file ID. Drive letters resolve in the caller's own session while impersonating [A], so the handle's volume GUID must match an indexed volume. Open the folder itself, not a junction's target | Planned |
-| P6 | Another process takes the pipe name first and poses as the service | The service creates the first instance exclusively ([CreateNamedPipe](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew)) [D] and reports a failure if it cannot. The adapter checks that the pipe's owner is SYSTEM or Administrators **before it writes anything** | Planned |
-| P7 | A false server uses the caller's identity | P1 needs clients to allow impersonation, so a false server that holds the impersonation privilege could act as the user. A server impersonates the sender of the last message it read ([ImpersonateNamedPipeClient](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient)) [D], so a client that checks the owner first gives it nothing to use [A]. This also applies to the command line, above all when elevated | Planned |
-| P8 | Access from the network | Remote clients rejected when the pipe is created, and the network group denied in its access list | Planned |
-| P9 | Default pipe permissions | The default lets Everyone and the anonymous account read [D]. Set an explicit list: SYSTEM and Administrators full, signed-in users read and write but not "create instance" | Planned |
-| P10 | Malformed or oversized messages | Fixed limits on message and batch size, checked before any allocation; version checked first; a bad message closes the connection. Fuzz tests | Planned |
-| P11 | One user exhausts the service: many connections, huge batches, never reading, or folders that are slow to open | Limits per user (not per connection) on connections, waiting requests and folder opens in progress; time limits with cancellation. Instances of one pipe cost kernel memory [D] | Planned |
+| P1 | A user asks about a folder they may not list | The service opens the folder as the caller, with list access, and looks up the file ID from that handle (ADR-008). If impersonation fails, the request is refused | Built [M] |
+| P2 | A total reveals the size of files the caller may not list | The administrator's setting, off by default; administrators always see totals (decision 1). When on, this is an accepted risk: section 7, R1 | Built [M]; no installer or stored setting yet |
+| P3 | The answer reveals whether a hidden folder exists | One answer for "not allowed", "does not exist" and "not indexed". A caller can learn the difference by opening the folder directly; the service must not add to it | Built [M] |
+| P4 | A path is swapped between the check and the lookup | One open, and only its handle is used afterwards. No second lookup by name | Built; not tested against a swap in progress |
+| P5 | A path is redirected: network path, device path, substituted drive, junction | Accept only absolute paths on a fixed drive. Drive letters resolve in the caller's own session while impersonating [A], so the handle's volume GUID must match an indexed volume. Open the folder itself, not a junction's target | Built, drive-letter paths only; substituted drives not tested |
+| P6 | Another process takes the pipe name first and poses as the service | The service creates the first instance exclusively ([CreateNamedPipe](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew)) [D] and reports a failure if it cannot. The adapter checks that the pipe's owner is SYSTEM or Administrators **before it writes anything** | Built [M] |
+| P7 | A false server uses the caller's identity | P1 needs clients to allow impersonation, so a false server that holds the impersonation privilege could act as the user. A server impersonates the sender of the last message it read ([ImpersonateNamedPipeClient](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-impersonatenamedpipeclient)) [D], so a client that checks the owner first gives it nothing to use [A]. This also applies to the command line, above all when elevated | Built in the C# client [M]; the adapter needs its own |
+| P8 | Access from the network | Remote clients rejected when the pipe is created, and the network group denied in its access list | Built; tested with a network sign-in on the same computer [M], not from another one |
+| P9 | Default pipe permissions | The default lets Everyone and the anonymous account read [D]. Set an explicit list: SYSTEM and Administrators full, signed-in users read and write but not "create instance" | Built [M] |
+| P10 | Malformed or oversized messages | Fixed limits on message and batch size, checked before any allocation; version checked first; a bad message closes the connection. Fuzz tests | Built, with random-damage tests [M] |
+| P11 | One user exhausts the service: many connections, huge batches, never reading, or folders that are slow to open | Limits per user (not per connection) on connections, waiting requests and folder opens in progress; time limits with cancellation. Instances of one pipe cost kernel memory [D] | Partly built: connection limits, time limits and a time budget per request [M]. One folder that is slow to open cannot be interrupted yet |
 | P12 | An ordinary user runs an administrator command | Rebuild and settings require Administrators **enabled** in the caller's token, checked per request. No command creates or resizes a journal | Planned |
 | P13 | Status reveals activity or volume contents | Ordinary users get only: indexed or not, building, up to date, unavailable. Object counts, errors and progress are for administrators | Planned |
 | P14 | Change notifications reveal what others do | Send only "something on this volume changed", at a limited rate, never a path or ID. Free disk space already reveals about as much [A] | Planned |
-| P15 | Stale answers after access is removed or the setting is turned off | The service stores no authorization results; every request is checked again. The adapter's entries expire quickly, and a setting change clears them. Sizes already on screen cannot be taken back | Planned |
+| P15 | Stale answers after access is removed or the setting is turned off | The service stores no authorization results; every request is checked again. The adapter's entries expire quickly, and a setting change clears them. Sizes already on screen cannot be taken back | Built in the service [M]; there is no adapter cache yet |
 | P16 | A malformed reply harms Explorer | The adapter's parser is C++: same bounds checks and malformed-input tests as `core/module_identity.cpp` (ADR-007) | Planned |
 
 ## 5. B2: volume contents, and the index
@@ -88,7 +88,7 @@ flowchart LR
 | V3 | A user makes one file unreadable to block updates | The failing batch is split until the file is alone (ADR-005) | Built; not run against a real journal |
 | V4 | A user creates millions of files or constant changes | Bounded batches exist. Limits on database size, free disk space and rebuild frequency do not | Open |
 | V5 | A user makes other people's totals read as unknown | One such file marks every folder above it. Shown as unknown, never as a wrong size | Accepted: R3 |
-| V6 | The index folder is read, planted or redirected | Created for SYSTEM and Administrators only; an unsafe existing folder is refused (ADR-004) | Built; not tried with a second real user or as SYSTEM |
+| V6 | The index folder is read, planted or redirected | Created for SYSTEM and Administrators only; an unsafe existing folder is refused (ADR-004) | Built; closed to a second real user [M]; not tried as SYSTEM |
 | V7 | Names in logs, or names that forge log lines or terminal output | No names in the service log. The command line escapes control and text-direction characters | Planned |
 | V8 | Names stay in the database after a file is deleted | Free database pages can still hold them [A]. Only administrators can read it. Uninstall offers to remove it | Accepted: R4 |
 | V9 | A volume that is easier to read than usual | On attached VHDX volumes, an unelevated process could list every name [M]. Windows allows that; the service adds nothing. Version 1 indexes fixed volumes only, and some external drives present themselves as fixed [A] | Open: which to index |
@@ -108,7 +108,7 @@ flowchart LR
 ### Findings that change earlier records
 
 1. **Backup privilege is probably not needed.** ADR-003 says the code needs it. The layout query worked as LocalSystem without it [M], and the P1 folder open runs as the caller. Only reparse-tag lookups and the fallback directory provider use it [M]. Leaving it out removes the right to read any file by name. It does not remove raw volume access.
-2. **A restricted service SID conflicts with the protected index folder.** With that SID type, writes must also be allowed for the service SID or a few general ones ([SERVICE_SID_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_sid_info)) [D]. `ProtectedDirectory` grants only SYSTEM and Administrators, and refuses a folder that grants anyone else. The service could then not write its own index [A]. The class must accept this one service SID first.
+2. **A restricted service SID conflicts with the protected index folder.** With that SID type, writes must also be allowed for the service SID or a few general ones ([SERVICE_SID_INFO](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_sid_info)) [D]. `ProtectedDirectory` grants only SYSTEM and Administrators, and refuses a folder that grants anyone else. The service could then not write its own index [A]. The class can now accept one service SID, tested without a real restricted service [M]. The pipe grants it as well, for the same reason.
 
 ## 7. Risks that remain
 

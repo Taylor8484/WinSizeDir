@@ -28,7 +28,7 @@ Taking the file ID from the handle also means the query path never walks names i
 
 ## Evidence
 
-None yet. Nothing here is built. The tests are listed in the threat model, section 9.
+The setting's effect, the folder check and the single answer for "no" are built and pass with a real second user, on made-up totals [M] (`tests/service-unit`). The full list of tests is in the threat model, section 9; it is not complete.
 
 ## Open points and acceptance gates
 

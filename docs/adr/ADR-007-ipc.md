@@ -12,13 +12,22 @@ See the specification section above. Summarize here when this ADR is next revise
 
 Local-only named pipe with explicit access control, authenticated client identity, versioned bounded batch protocol. The Explorer hook never waits on it.
 
+### Provisional protocol, version 1 (2026-12-27)
+
+Chosen to have something to test. It can change freely until the first release; the maintainer has not accepted it.
+
+- **Form.** Little-endian binary: a 4-byte length, then version, operation and request number, then the content. The first eight bytes keep their meaning in every version. The exact layout is documented in `src/FolderSize.Ipc/Protocol.cs`.
+- **Why binary.** The adapter has to read it in C++ inside Explorer, and fixed fields need the least code there.
+- **One operation so far:** the totals of up to 256 folders, given as paths. Status, administrator commands and change notifications are not designed.
+- **Limits.** 64 KiB per message; 64 connections, 8 per user and per Windows session; 5 seconds for a first request or an unread reply; 1 minute between requests; 2 seconds of opening folders per request. All are guesses to be tuned.
+
 ## Evidence
 
-None yet.
+`tests/service-unit` runs on an elevated Windows runner in GitHub Actions, over real pipes, with made-up totals and a temporary second user [M]. What each control has been tested for is in the [threat model](../security/threat-model.md), section 4.
 
 ## Open points and acceptance gates
 
-Wire format, batch limits, refresh and invalidation model.
+Acceptance of the wire format and limits above; the refresh and invalidation model; status and administrator operations.
 
 The design must also cover the threats P1 to P16 in [the threat model](../security/threat-model.md), in particular:
 

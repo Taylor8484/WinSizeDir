@@ -83,12 +83,6 @@ internal static partial class SecondUserTests
         }
     }
 
-    private static SecurityIdentifier UserSid() => As(Interactive, () =>
-    {
-        using var me = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-        return me.User!;
-    });
-
     private static void SettingDecidesForOrdinaryUser()
     {
         using var f = new Fixture();
@@ -172,7 +166,7 @@ internal static partial class SecondUserTests
             File.WriteAllText(Path.Combine(path, "vol.current"), "1");
             Check.Throws<UnauthorizedAccessException>(() => As(Interactive, () => Directory.GetFileSystemEntries(path)));
             Check.Throws<UnauthorizedAccessException>(() => As(Interactive, () => File.ReadAllText(Path.Combine(path, "vol.current"))));
-            Check.Throws<UnauthorizedAccessException>(() => As(Interactive, () =>
+            Check.Throws<IOException>(() => As(Interactive, () => // How .NET reports a refused move.
             {
                 Directory.Move(path, path + "-moved");
                 return 0;
