@@ -25,7 +25,7 @@ namespace FolderSize.Service.Tests;
 internal static partial class SecondUserTests
 {
     private const string UserName = "foldersize-test";
-    private const int Interactive = 2;
+    internal const int Interactive = 2;
     private const int Network = 3;
 
     private static string? _password;
@@ -41,7 +41,7 @@ internal static partial class SecondUserTests
         yield return (nameof(ProtectedDirectoryIsClosedToOrdinaryUser), WithUser(withTestUser, ProtectedDirectoryIsClosedToOrdinaryUser));
     }
 
-    private static Action WithUser(bool allowed, Action body) => PipeTests.Elevated(() =>
+    internal static Action WithUser(bool allowed, Action body) => PipeTests.Elevated(() =>
     {
         if (!allowed)
         {
@@ -70,7 +70,7 @@ internal static partial class SecondUserTests
         Check.True(process.ExitCode == 0, error);
     }
 
-    private static T As<T>(int logonType, Func<T> body)
+    internal static T As<T>(int logonType, Func<T> body)
     {
         if (!LogonUser(UserName, ".", _password!, logonType, 0, out SafeAccessTokenHandle token))
         {

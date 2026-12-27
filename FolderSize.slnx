@@ -5,6 +5,7 @@
   <Folder Name="/src/">
     <Project Path="src/FolderSize.Indexing/FolderSize.Indexing.csproj" />
     <Project Path="src/FolderSize.Ipc/FolderSize.Ipc.csproj" />
+    <Project Path="src/FolderSize.Service.Host/FolderSize.Service.Host.csproj" />
     <Project Path="src/FolderSize.Service/FolderSize.Service.csproj" />
     <Project Path="src/FolderSize.Storage/FolderSize.Storage.csproj" />
   </Folder>

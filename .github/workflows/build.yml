@@ -53,6 +53,11 @@ jobs:
       - name: Storage tests
         run: dotnet run --project tests/storage-unit -c Debug --no-build
 
-      # The runner is discarded afterwards, so these may create a local account.
+      # Self-contained, as it will ship: LocalSystem has no .NET runtime to find here.
+      - name: Publish the service program
+        run: dotnet publish src/FolderSize.Service.Host -c Release --self-contained -o (Join-Path $env:RUNNER_TEMP 'service')
+
+      # The runner is discarded afterwards, so these may create a local account, a virtual
+      # disk and a Windows service.
       - name: Service tests
-        run: dotnet run --project tests/service-unit -c Debug --no-build -- --with-test-user
+        run: dotnet run --project tests/service-unit -c Debug --no-build -- --with-test-user --with-service (Join-Path $env:RUNNER_TEMP 'service\FolderSize.Service.Host.exe')

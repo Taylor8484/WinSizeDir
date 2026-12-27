@@ -7,19 +7,22 @@ using System.Linq;
 
 namespace FolderSize.Service.Tests;
 
-/// <summary>Runs the service tests: <c>FolderSize.Service.Tests [name filter] [--with-test-user]</c>.</summary>
+/// <summary>Runs the service tests: <c>FolderSize.Service.Tests [name filter] [--with-test-user] [--with-service PROGRAM]</c>.</summary>
 internal static class TestRunner
 {
     public static int Main(string[] args)
     {
         bool withTestUser = args.Contains("--with-test-user");
-        string? filter = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+        int at = Array.IndexOf(args, "--with-service");
+        string? program = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
+        string? filter = args.FirstOrDefault(a => a != program && !a.StartsWith("--", StringComparison.Ordinal));
 
         var tests = new List<(string Name, Action Body)>();
         tests.AddRange(ProtocolTests.All());
         tests.AddRange(PolicyTests.All());
         tests.AddRange(PipeTests.All());
         tests.AddRange(SecondUserTests.All(withTestUser));
+        tests.AddRange(ServiceProgramTests.All(withTestUser ? program : null));
 
         int passed = 0;
         int failed = 0;

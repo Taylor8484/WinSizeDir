@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Principal;
+using System.Threading;
+using FolderSize.Indexing;
+using FolderSize.Ipc;
+using FolderSize.Storage;
+using Microsoft.Win32.SafeHandles;
+
+namespace FolderSize.Service;
+
+/// <summary>What a volume's index can currently answer.</summary>
+public enum VolumeState
+{
+    /// <summary>Not indexed, or it cannot be at the moment.</summary>
+    Unavailable = 0,
+
+    /// <summary>Being built, or catching up with changes made while the service was not running.</summary>
+    Building = 1,
+
+    /// <summary>Kept current.</summary>
+    Ready = 2,
+}
+
+/// <summary>
+/// Owns the index of one volume: opens or builds it, keeps it current from the change journal,
+/// rebuilds it when history was lost, and answers from it. Totals are only given while the index
+/// is being kept current; an index that may be stale answers nothing (SPEC §7).
+/// </summary>
+/// <param name="root">The volume root, such as <c>T:\</c>.</param>
+/// <param name="directory">The protected folder for the index.</param>
+/// <param name="service">The service's own SID when it runs restricted, or null.</param>
+public sealed class VolumeIndexer(string root, string directory, SecurityIdentifier? service) : IFolderTotals
+{
+    /// <summary>
+    /// Until the disclosure policy is accepted (ADR-008) only test volumes are indexed, the ones
+    /// with the label the test scripts give them.
+    /// </summary>
+    internal const string TestVolumeLabel = "FSFIXTURE";
+
+    private static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan LastRetry = TimeSpan.FromMinutes(5);
+
+    private readonly Lock _lock = new();
+    private Guid _volume;
+    private IndexQuery? _index;
+    private VolumeState _state;
+
+    /// <summary>Raised when the state changes, with the error that caused it if there was one. Do not log an error's message: it could hold a name.</summary>
+    public event Action<VolumeState, Exception?>? Changed;
+
+    /// <summary>The current state.</summary>
+    public VolumeState State
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _state;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public FolderAnswer Find(FolderIdentity folder)
+    {
+        // Held while reading, so the index cannot be closed in the middle.
+        lock (_lock)
+        {
+            if (_state == VolumeState.Unavailable || folder.Volume != _volume || folder.Id.High != 0)
+            {
+                return new FolderAnswer(FolderStatus.NotAvailable, 0);
+            }
+
+            if (_index is null)
+            {
+                return new FolderAnswer(FolderStatus.Pending, 0);
+            }
+
+            return _index.GetTotals(folder.Id.Low) switch
+            {
+                null => new FolderAnswer(FolderStatus.NotAvailable, 0),
+                { LogicalComplete: true } t => new FolderAnswer(FolderStatus.Ready, (long)t.Logical),
+                _ => new FolderAnswer(FolderStatus.Unknown, 0),
+            };
+        }
+    }
+
+    /// <summary>Works until cancelled. Errors are reported through <see cref="Changed"/> and retried, more slowly each time.</summary>
+    /// <param name="cancellationToken">Stops the work.</param>
+    public void Run(CancellationToken cancellationToken)
+    {
+        bool rebuild = false;
+        TimeSpan retry = FirstRetry;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            Exception? error = null;
+            bool wasReady = false;
+            try
+            {
+                RunOnce(ref rebuild, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+#pragma warning disable CA1031 // One volume's trouble must not stop the service; it is reported and retried.
+            catch (Exception e)
+#pragma warning restore CA1031
+            {
+                error = e;
+                rebuild |= NeedsRebuild(e);
+            }
+            finally
+            {
+                wasReady = State == VolumeState.Ready;
+                Set(VolumeState.Unavailable, null, error);
+            }
+
+            // A volume that worked and then failed starts again from the short delay.
+            retry = wasReady ? FirstRetry : retry;
+            cancellationToken.WaitHandle.WaitOne(retry);
+            retry = retry * 2 < LastRetry ? retry * 2 : LastRetry;
+        }
+    }
+
+    /// <summary>Whether the stored index can no longer be continued.</summary>
+    internal static bool NeedsRebuild(Exception error) =>
+        error is JournalException { Problem: JournalProblem.EntriesDeleted or JournalProblem.Reset } || IndexQuery.NeedsRebuild(error);
+
+    private void RunOnce(ref bool rebuild, CancellationToken cancellationToken)
+    {
+        if (new DriveInfo(root) is not { DriveType: DriveType.Fixed, DriveFormat: "NTFS", VolumeLabel: TestVolumeLabel })
+        {
+            throw new NotSupportedException("Only test volumes are indexed until ADR-008 is accepted.");
+        }
+
+        Guid volume = Identify(root).Volume;
+        IndexDirectory indexes = IndexDirectory.OpenProtected(directory, "vol-" + volume.ToString("N"), service);
+        FolderIdentity own = Identify(directory);
+        var options = new MonitorOptions
+        {
+            ExcludedDirectories = own.Volume == volume ? new HashSet<ulong> { own.Id.Low } : [],
+        };
+
+        lock (_lock)
+        {
+            _volume = volume;
+        }
+
+        Set(VolumeState.Building, null, null);
+        if (rebuild || indexes.Current() is null)
+        {
+            Reconciler.BuildAndPublish(root, indexes, options, cancellationToken: cancellationToken);
+            rebuild = false;
+        }
+
+        string path = indexes.PathOf(indexes.Current() ?? throw new InvalidDataException("The index just published is missing."));
+        using IndexStore store = IndexStore.Open(path);
+        using var monitor = new JournalMonitor(root, store, new FileLayoutProvider(), options);
+        monitor.CatchUp(checkpointOverride: null, cancellationToken);
+        Set(VolumeState.Ready, IndexQuery.Open(path), null);
+        monitor.Run(cancellationToken);
+    }
+
+    private static FolderIdentity Identify(string folder)
+    {
+        using SafeFileHandle? handle = Folders.Accept(folder) is string path ? Folders.Open(path) : null;
+        return (handle is null ? null : Folders.Identify(handle)) ?? throw new IOException("A folder the service needs cannot be opened.");
+    }
+
+    private void Set(VolumeState state, IndexQuery? index, Exception? error)
+    {
+        bool changed;
+        lock (_lock)
+        {
+            changed = _state != state;
+            _state = state;
+            _index?.Dispose();
+            _index = index;
+        }
+
+        if (changed || error is not null)
+        {
+            Changed?.Invoke(state, error);
+        }
+    }
+}
+
+/// <summary>Several volumes as one source of totals.</summary>
+/// <param name="volumes">The volumes' indexers.</param>
+public sealed class IndexedVolumes(IReadOnlyList<VolumeIndexer> volumes) : IFolderTotals
+{
+    /// <inheritdoc />
+    public FolderAnswer Find(FolderIdentity folder)
+    {
+        foreach (VolumeIndexer volume in volumes)
+        {
+            FolderAnswer answer = volume.Find(folder);
+            if (answer.Status != FolderStatus.NotAvailable)
+            {
+                return answer;
+            }
+        }
+
+        return new FolderAnswer(FolderStatus.NotAvailable, 0);
+    }
+}
