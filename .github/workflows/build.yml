@@ -65,3 +65,24 @@ jobs:
       # disk and a Windows service.
       - name: Service tests
         run: dotnet run --project tests/service-unit -c Debug --no-build -- --with-test-user --with-service (Join-Path $env:RUNNER_TEMP 'service\FolderSize.Service.Host.exe')
+
+      # The runner is a Hyper-V guest too, so the script for the test virtual machine runs as is.
+      - name: Install, check and remove the service with the VM script
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $fixture = 'tests/indexing-harness/fixture.ps1'
+          $script = 'tests/service-vm/service-vm.ps1'
+          foreach ($command in 'create', 'populate', 'journal-create') { pwsh -NoProfile -File $fixture $command }
+          pwsh -NoProfile -File $script remove # Nothing to remove is fine.
+          pwsh -NoProfile -File $script install
+          pwsh -NoProfile -File $script check
+          $PSNativeCommandUseErrorActionPreference = $false
+          pwsh -NoProfile -File $script install 2>&1 | Out-Host
+          if ($LASTEXITCODE -eq 0) { throw 'A second install was not refused.' }
+          $PSNativeCommandUseErrorActionPreference = $true
+          pwsh -NoProfile -File $script check # And the first one still works.
+          pwsh -NoProfile -File $script remove
+          $left = @("$env:ProgramFiles\FolderSize-VM", "$env:ProgramData\FolderSize-VM", 'HKLM:\SOFTWARE\FolderSize',
+            'HKLM:\SYSTEM\CurrentControlSet\Services\FolderSize', 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\FolderSize') | Where-Object { Test-Path $_ }
+          if ($left) { throw "Left behind: $left" }
+          if (-not (Test-Path 'R:\fx\plain\a.bin')) { throw 'The test drive was changed.' }
