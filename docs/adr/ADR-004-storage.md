@@ -51,6 +51,16 @@ Schema version 2 adds a `pending` table and a `journal_id` meta key, and the che
 - `Verify` includes the pending markers.
 - The update path also handles states that arrive out of order: deferral, eviction of a stale name holder, adoption of children by a late directory, and propagation that stops at orphans. Each is described in `docs/research/journal-notes.md` [M].
 
+### Schema v3 (2026-12-27)
+
+Byte totals are exact 128-bit sums, each stored in two columns (`high * 2^62 + low`). Versions 1 and 2 are rebuilt, not migrated.
+
+- **Why.** A sparse file can claim an enormous size at almost no cost, and counts once per hard link, so any user could push a 64-bit total past its range. That raised an error and stopped the volume's build or updates.
+- **Behaviour now.** A total above the largest 64-bit size is reported as unknown (`Totals.LogicalComplete`, `LogicalSize`), and only for the directories above the files that cause it. Everything else stays exact.
+- **Why not cap the total.** Updates subtract what leaves a directory. From a capped total that would leave a wrong size behind.
+- **Evidence** [M]: builds, moves, deletes and random updates with sizes near the 64-bit limit match the model. Not tried with real sparse files on NTFS.
+- The harness's own `FolderTotalsSink` still stops on overflow. The service does not use it.
+
 ## Trade-offs
 
 - **All names stored.** That costs space: 98.8 MB for 1.04 million short names [M]. Omitting file names (§4) could shrink it, but is not measured, and complete link-set reconciliation still needs a names-equivalent.

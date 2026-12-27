@@ -1,7 +1,7 @@
 # ADR-006: Logical size accounting rules
 
 **Status:** Proposed  
-**Last updated:** 2026-11-29  
+**Last updated:** 2026-12-27  
 **Specification:** docs/spec/accounting.md (§6)
 
 ## Context
@@ -26,6 +26,7 @@ Fixture validation, as of 2026-11-29 (Phase 0B fixture `R:\fx`, both providers, 
 | Other reparse points and cloud placeholders | **Not tested** with real placeholders. WOF-hidden reparse points on a system volume are counted by logical size but classified with tag 0 [M] |
 | Alternate data streams excluded | Fixture 7,000-byte named stream not counted [M] |
 | Sparse and compressed files: logical length | Fixture [M] |
+| Totals above 64 bits are unknown | Model tests with sizes near the limit (ADR-004, schema v3) [M]. **Not tested** with real sparse files |
 | Resident files: real logical length | Fixture [M] |
 | NTFS metadata excluded | The layout provider skips records 0 to 15 except the root, and their children. The directory provider never sees them [M] |
 | Inaccessible objects | Counted with backup privilege. Reported as a failed, incomplete directory without it [M]. Disclosure is ADR-008 |

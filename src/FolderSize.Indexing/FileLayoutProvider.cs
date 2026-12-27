@@ -17,7 +17,7 @@ namespace FolderSize.Indexing;
 /// <param name="DosAliasesSkipped">Names that were only an 8.3 alias.</param>
 /// <param name="MetadataSkipped">File entries skipped as NTFS metadata (records 0 to 15 except the root, and everything under them).</param>
 /// <param name="FilesWithNamedStreams">Files with at least one named <c>$DATA</c> stream.</param>
-/// <param name="NamedStreamBytes">Logical bytes in named <c>$DATA</c> streams (excluded from logical totals).</param>
+/// <param name="NamedStreamBytes">Logical bytes in named <c>$DATA</c> streams (excluded from logical totals); stops at the largest value.</param>
 /// <param name="ReparseTagLookups">Per-file reparse tag queries.</param>
 /// <param name="ReparseTagFailures">Reparse tag queries that failed; those entries carry tag 0 and are classified as "other reparse point".</param>
 /// <param name="BufferGrowths">Times the output buffer was too small and was doubled.</param>
@@ -300,7 +300,10 @@ public sealed class FileLayoutProvider
             else
             {
                 _hasNamedStream = true;
-                NamedStreamBytes = checked(NamedStreamBytes + stream.EndOfFile);
+
+                // A diagnostic only, so it stops at the largest value: sparse streams claiming
+                // huge sizes must not end the enumeration.
+                NamedStreamBytes = stream.EndOfFile > long.MaxValue - NamedStreamBytes ? long.MaxValue : NamedStreamBytes + stream.EndOfFile;
             }
         }
 

@@ -166,11 +166,11 @@ public sealed class IndexStore : IDisposable
     {
         var result = new Dictionary<ulong, Totals>();
         using SqliteCommand c = _db.CreateCommand();
-        c.CommandText = "SELECT dir, logical_total, allocated_total, unknown_logical, unknown_allocated, failed FROM totals";
+        c.CommandText = "SELECT dir, " + IndexReader.TotalsColumns + " FROM totals";
         using SqliteDataReader r = c.ExecuteReader();
         while (r.Read())
         {
-            result[FileReferences.FromStored(r.GetInt64(0))] = new Totals(r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5));
+            result[FileReferences.FromStored(r.GetInt64(0))] = IndexReader.TotalsAt(r, 1);
         }
 
         return result;
@@ -394,9 +394,9 @@ public sealed class IndexStore : IDisposable
                 // ancestors gain them, so the tree matches a recomputation.
                 Totals adopted = ChildrenTotals(s.Reference);
                 UpsertObject(s);
-                using (SqliteCommand t = Command("INSERT INTO totals (dir, logical_total, allocated_total, unknown_logical, unknown_allocated, failed) VALUES ($d, $l, $a, $ul, $ua, $f)"))
+                using (SqliteCommand t = Command(IndexReader.InsertTotals))
                 {
-                    IndexBuilder.AddParameters(t, "$d", "$l", "$a", "$ul", "$ua", "$f");
+                    IndexReader.AddTotalsParameters(t);
                     IndexReader.SetTotals(t, s.Reference, adopted);
                     t.ExecuteNonQuery();
                 }
@@ -554,10 +554,8 @@ public sealed class IndexStore : IDisposable
                 return;
             }
 
-            using SqliteCommand update = Command(
-                "UPDATE totals SET logical_total = logical_total + $l, allocated_total = allocated_total + $a, " +
-                "unknown_logical = unknown_logical + $ul, unknown_allocated = unknown_allocated + $ua, failed = failed + $f WHERE dir = $d");
-            IndexBuilder.AddParameters(update, "$d", "$l", "$a", "$ul", "$ua", "$f");
+            using SqliteCommand update = Command(IndexReader.AddToTotals);
+            IndexReader.AddTotalsParameters(update);
             ulong d = start;
             for (int depth = 0; ; depth++)
             {
@@ -631,7 +629,7 @@ public sealed class IndexStore : IDisposable
         {
             Totals sum = Totals.Zero;
             using (SqliteCommand c = Command(
-                "SELECT o.kind, o.logical_size, o.allocated, t.logical_total, t.allocated_total, t.unknown_logical, t.unknown_allocated, t.failed " +
+                "SELECT o.kind, o.logical_size, o.allocated, " + IndexReader.TotalsColumns + " " +
                 "FROM entries e LEFT JOIN objects o ON o.ref = e.ref LEFT JOIN totals t ON t.dir = e.ref WHERE e.parent = $p"))
             {
                 c.Parameters.AddWithValue("$p", FileReferences.ToStored(directory));
@@ -644,7 +642,7 @@ public sealed class IndexStore : IDisposable
                     }
                     else if ((EntryKind)r.GetInt64(0) == EntryKind.Directory)
                     {
-                        sum += r.IsDBNull(3) ? Totals.Zero : new Totals(r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7));
+                        sum += r.IsDBNull(3) ? Totals.Zero : IndexReader.TotalsAt(r, 3);
                     }
                     else
                     {

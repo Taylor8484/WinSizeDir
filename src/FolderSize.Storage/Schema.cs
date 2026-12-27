@@ -3,13 +3,13 @@
 namespace FolderSize.Storage;
 
 /// <summary>
-/// Schema v1 of a per-volume index database (SPEC §4, logical schema), correctness-first:
+/// Schema of a per-volume index database (SPEC §4, logical schema), correctness-first:
 /// every directory entry keeps its name. No paths, timestamps or extensions are stored.
 /// </summary>
 internal static class Schema
 {
     /// <summary>Version of the tables below. A database with another version is rebuilt, never migrated in place.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
     /// <summary>Version of the accounting rules (SPEC §6 as implemented by <c>AccountingRules</c>).</summary>
     public const int AccountingVersion = 1;
@@ -22,7 +22,9 @@ internal static class Schema
     // entries: one row per directory entry (a hard link is one row per name, so a file
     //   can have several rows in one parent). Directories have exactly one entry.
     // totals: one row per directory, the root included, over everything below it:
-    //   logical_total / allocated_total  sum of the known contributions;
+    //   logical_low, logical_high / allocated_low, allocated_high  sum of the known
+    //     contributions, as high * 2^62 + low with 0 <= low < 2^62 (schema 3). One 64-bit
+    //     column could overflow (see Totals); the low halves of two sums always add in 64 bits;
     //   unknown_logical / unknown_allocated  how many contributions are unknown;
     //   failed  how many directories could not be read completely, itself included.
     //   A logical total is complete when unknown_logical = 0 and failed = 0. Counts, not
@@ -56,8 +58,10 @@ internal static class Schema
         ) STRICT, WITHOUT ROWID;
         CREATE TABLE totals (
             dir               INTEGER PRIMARY KEY,
-            logical_total     INTEGER NOT NULL CHECK (logical_total >= 0),
-            allocated_total   INTEGER NOT NULL CHECK (allocated_total >= 0),
+            logical_low       INTEGER NOT NULL CHECK (logical_low >= 0),
+            logical_high      INTEGER NOT NULL CHECK (logical_high >= 0),
+            allocated_low     INTEGER NOT NULL CHECK (allocated_low >= 0),
+            allocated_high    INTEGER NOT NULL CHECK (allocated_high >= 0),
             unknown_logical   INTEGER NOT NULL CHECK (unknown_logical >= 0),
             unknown_allocated INTEGER NOT NULL CHECK (unknown_allocated >= 0),
             failed            INTEGER NOT NULL CHECK (failed >= 0)
