@@ -18,7 +18,8 @@ Chosen to have something to test. It can change freely until the first release; 
 
 - **Form.** Little-endian binary: a 4-byte length, then version, operation and request number, then the content. The first eight bytes keep their meaning in every version. The exact layout is documented in `src/FolderSize.Ipc/Protocol.cs`.
 - **Why binary.** The adapter has to read it in C++ inside Explorer, and fixed fields need the least code there.
-- **One operation so far:** the totals of up to 256 folders, given as paths. Status, administrator commands and change notifications are not designed.
+- **Two operations so far.** The totals of up to 256 folders, given as paths; and the service's status, which is each volume's drive letter and state and whether this user gets sizes. Administrators also learn why a volume is unavailable. Administrator commands and change notifications are not designed.
+- **First client.** `foldersize.exe` (`src/FolderSize.Cli`): `foldersize size FOLDER...` and `foldersize status`. It has no special access. Its commands, wording and exit codes are provisional too.
 - **Limits.** 64 KiB per message; 64 connections, 8 per user and per Windows session; 5 seconds for a first request or an unread reply; 1 minute between requests; 2 seconds of opening folders per request. All are guesses to be tuned.
 
 ## Evidence
@@ -27,7 +28,7 @@ Chosen to have something to test. It can change freely until the first release; 
 
 ## Open points and acceptance gates
 
-Acceptance of the wire format and limits above; the refresh and invalidation model; status and administrator operations.
+Acceptance of the wire format and limits above; the refresh and invalidation model; administrator operations.
 
 The design must also cover the threats P1 to P16 in [the threat model](../security/threat-model.md), in particular:
 

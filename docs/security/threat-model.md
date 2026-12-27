@@ -1,7 +1,7 @@
 # Threat model: service, pipe and Explorer adapter
 
 **Status:** Draft, 2026-12-27. Section 8 is decided. The service and pipe controls are partly built and tested in GitHub Actions, on test volumes only; the rest are not built.  
-**Covers:** version 1 as specified in `SPEC.md`. The service program exists for test volumes; the installer, map helper and product adapter do not.  
+**Covers:** version 1 as specified in `SPEC.md`. The service program and command-line tool exist for test volumes; the installer, map helper and product adapter do not.  
 **Labels:** [M] measured by the project, [D] documented by Microsoft, [A] assumption or reasoning, to be tested.
 
 Controls are marked **Built**, **Planned** (required, not written) or **Open** (not decided).
@@ -74,7 +74,7 @@ flowchart LR
 | P10 | Malformed or oversized messages | Fixed limits on message and batch size, checked before any allocation; version checked first; a bad message closes the connection. Fuzz tests | Built, with random-damage tests [M] |
 | P11 | One user exhausts the service: many connections, huge batches, never reading, or folders that are slow to open | Limits per user (not per connection) on connections, waiting requests and folder opens in progress; time limits with cancellation. Instances of one pipe cost kernel memory [D] | Partly built: connection limits, time limits and a time budget per request [M]. One folder that is slow to open cannot be interrupted yet |
 | P12 | An ordinary user runs an administrator command | Rebuild and settings require Administrators **enabled** in the caller's token, checked per request. No command creates or resizes a journal | Planned |
-| P13 | Status reveals activity or volume contents | Ordinary users get only: indexed or not, building, up to date, unavailable. Object counts, errors and progress are for administrators | Planned |
+| P13 | Status reveals activity or volume contents | Ordinary users get only: indexed or not, building, up to date, unavailable. Object counts, errors and progress are for administrators | Built: each volume's drive letter and state, and whether the caller gets sizes. Only administrators, elevated or not, learn why a volume is unavailable [M]. No counts or progress yet |
 | P14 | Change notifications reveal what others do | Send only "something on this volume changed", at a limited rate, never a path or ID. Free disk space already reveals about as much [A] | Planned |
 | P15 | Stale answers after access is removed or the setting is turned off | The service stores no authorization results; every request is checked again. The adapter's entries expire quickly, and a setting change clears them. Sizes already on screen cannot be taken back | Built in the service [M]; there is no adapter cache yet |
 | P16 | A malformed reply harms Explorer | The adapter's parser is C++: same bounds checks and malformed-input tests as `core/module_identity.cpp` (ADR-007) | Planned |
@@ -89,7 +89,7 @@ flowchart LR
 | V4 | A user creates millions of files or constant changes | Bounded batches exist. Limits on database size, free disk space and rebuild frequency do not | Open |
 | V5 | A user makes other people's totals read as unknown | One such file marks every folder above it. Shown as unknown, never as a wrong size | Accepted: R3 |
 | V6 | The index folder is read, planted or redirected | Created for SYSTEM and Administrators only; an unsafe existing folder is refused (ADR-004) | Built; closed to a second real user, and used by the restricted service [M] |
-| V7 | Names in logs, or names that forge log lines or terminal output | No names in the service log. The command line escapes control and text-direction characters | Service log built and checked [M]; the command line does not exist yet |
+| V7 | Names in logs, or names that forge log lines or terminal output | No names in the service log. The command line escapes control and text-direction characters | Built: the service log holds no names, and the command line prints such characters as codes [M] |
 | V8 | Names stay in the database after a file is deleted | Free database pages can still hold them [A]. Only administrators can read it. Uninstall offers to remove it | Accepted: R4 |
 | V9 | A volume that is easier to read than usual | On attached VHDX volumes, an unelevated process could list every name [M]. Windows allows that; the service adds nothing. Version 1 indexes fixed volumes only, and some external drives present themselves as fixed [A] | Open: which to index |
 
