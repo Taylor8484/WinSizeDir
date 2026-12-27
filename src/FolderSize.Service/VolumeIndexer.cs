@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Principal;
 using System.Threading;
 using FolderSize.Indexing;
@@ -33,7 +34,7 @@ public enum VolumeState
 /// <param name="root">The volume root, such as <c>T:\</c>.</param>
 /// <param name="directory">The protected folder for the index.</param>
 /// <param name="service">The service's own SID when it runs restricted, or null.</param>
-public sealed class VolumeIndexer(string root, string directory, SecurityIdentifier? service) : IFolderTotals
+public sealed class VolumeIndexer(string root, string directory, SecurityIdentifier? service)
 {
     /// <summary>
     /// Until the disclosure policy is accepted (ADR-008) only test volumes are indexed, the ones
@@ -48,6 +49,7 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
     private Guid _volume;
     private IndexQuery? _index;
     private VolumeState _state;
+    private VolumeProblem _problem;
 
     /// <summary>Raised when the state changes, with the error that caused it if there was one. Do not log an error's message: it could hold a name.</summary>
     public event Action<VolumeState, Exception?>? Changed;
@@ -64,7 +66,26 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         }
     }
 
-    /// <inheritdoc />
+    /// <summary>The volume's state, with what is wrong if it is unavailable.</summary>
+    public VolumeReport Report
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return new VolumeReport(root[0], _state switch
+                {
+                    VolumeState.Ready => VolumeStatus.Ready,
+                    VolumeState.Building => VolumeStatus.Building,
+                    _ => VolumeStatus.Unavailable,
+                }, _problem);
+            }
+        }
+    }
+
+    /// <summary>The total of a folder, if it is on this volume.</summary>
+    /// <param name="folder">The folder.</param>
+    /// <returns>The answer.</returns>
     public FolderAnswer Find(FolderIdentity folder)
     {
         // Held while reading, so the index cannot be closed in the middle.
@@ -165,6 +186,15 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         monitor.Run(cancellationToken);
     }
 
+    /// <summary>What to tell an administrator about an error.</summary>
+    internal static VolumeProblem ProblemOf(Exception? error) => error switch
+    {
+        null => VolumeProblem.None,
+        JournalException { Problem: JournalProblem.NotActive or JournalProblem.DeleteInProgress } => VolumeProblem.NoJournal,
+        NotSupportedException => VolumeProblem.NotATestVolume,
+        _ => VolumeProblem.Other,
+    };
+
     private static FolderIdentity Identify(string folder)
     {
         using SafeFileHandle? handle = Folders.Accept(folder) is string path ? Folders.Open(path) : null;
@@ -178,6 +208,7 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         {
             changed = _state != state;
             _state = state;
+            _problem = ProblemOf(error);
             _index?.Dispose();
             _index = index;
         }
@@ -193,6 +224,9 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
 /// <param name="volumes">The volumes' indexers.</param>
 public sealed class IndexedVolumes(IReadOnlyList<VolumeIndexer> volumes) : IFolderTotals
 {
+    /// <inheritdoc />
+    public IReadOnlyList<VolumeReport> Report() => [.. volumes.Select(v => v.Report)];
+
     /// <inheritdoc />
     public FolderAnswer Find(FolderIdentity folder)
     {

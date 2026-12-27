@@ -18,6 +18,9 @@ public enum Operation
 
     /// <summary>The totals of a list of folders.</summary>
     GetFolderSizes = 1,
+
+    /// <summary>The state of the service's volumes.</summary>
+    GetStatus = 2,
 }
 
 /// <summary>The outcome of a whole request.</summary>
@@ -84,9 +87,13 @@ public sealed record Reply(int Version, uint Id, ReplyStatus Status, IReadOnlyLi
 /// message is a 4-byte length and that many bytes:
 /// <code>
 /// both      u16 version, u16 operation, u32 id
-/// request   u16 count, then per folder: u16 length in characters, UTF-16 path
-/// reply     u16 status, u16 count, then per folder: u32 status, u32 zero, u64 bytes
+/// sizes     request   u16 count, then per folder: u16 length in characters, UTF-16 path
+///           reply     u16 status, u16 count, then per folder: u32 status, u32 zero, u64 bytes
+/// status    request   nothing
+///           reply     u16 status, u16 count, u32 flags (1 = this user gets sizes),
+///                     then per volume: u16 letter, u16 status, u32 problem
 /// </code>
+/// A reply whose status is not Ok ends after a count of 0, and its operation has no meaning.
 /// The first eight bytes keep their meaning in every version, so a version mismatch can be
 /// reported. Lengths are checked before anything is allocated, and nothing may be left over.
 /// </summary>
@@ -106,6 +113,14 @@ public static class Protocol
 
     private const int HeaderSize = 8;
     private const int AnswerSize = 16;
+    private const int VolumeSize = 8;
+    private const int MaxVolumes = 26;
+    private const uint ShowsSizes = 1;
+
+    /// <summary>Builds a request for the service's status, with its length in front.</summary>
+    /// <param name="id">Repeated in the reply.</param>
+    /// <returns>The bytes to send.</returns>
+    public static byte[] EncodeStatusRequest(uint id) => Begin(HeaderSize, Operation.GetStatus, id, out _);
 
     /// <summary>Builds a request, with its length in front.</summary>
     /// <param name="id">Repeated in the reply.</param>
@@ -142,11 +157,13 @@ public static class Protocol
     /// <summary>Parses a request received from anyone.</summary>
     /// <param name="message">The message without its length.</param>
     /// <param name="id">The request's number, or 0 when even that is missing.</param>
-    /// <param name="folders">The paths as sent, unchecked, when the result is Ok; otherwise empty.</param>
+    /// <param name="operation">What is asked for when the result is Ok; otherwise None.</param>
+    /// <param name="folders">For folder sizes, the paths as sent, unchecked; otherwise empty.</param>
     /// <returns>Ok, WrongVersion or BadRequest.</returns>
-    public static ReplyStatus DecodeRequest(ReadOnlySpan<byte> message, out uint id, out string[] folders)
+    public static ReplyStatus DecodeRequest(ReadOnlySpan<byte> message, out uint id, out Operation operation, out string[] folders)
     {
         id = 0;
+        operation = Operation.None;
         folders = [];
         if (message.Length < HeaderSize)
         {
@@ -160,7 +177,14 @@ public static class Protocol
         }
 
         ReadOnlySpan<byte> body = message[HeaderSize..];
-        if (BinaryPrimitives.ReadUInt16LittleEndian(message[2..]) != (ushort)Operation.GetFolderSizes || body.Length < 2)
+        ushort asked = BinaryPrimitives.ReadUInt16LittleEndian(message[2..]);
+        if (asked == (ushort)Operation.GetStatus && body.IsEmpty)
+        {
+            operation = Operation.GetStatus;
+            return ReplyStatus.Ok;
+        }
+
+        if (asked != (ushort)Operation.GetFolderSizes || body.Length < 2)
         {
             return ReplyStatus.BadRequest;
         }
@@ -197,6 +221,7 @@ public static class Protocol
             return ReplyStatus.BadRequest;
         }
 
+        operation = Operation.GetFolderSizes;
         folders = paths;
         return ReplyStatus.Ok;
     }
@@ -245,7 +270,7 @@ public static class Protocol
         int count = BinaryPrimitives.ReadUInt16LittleEndian(message[10..]);
         ReadOnlySpan<byte> body = message[(HeaderSize + 4)..];
         if (status is < ReplyStatus.Ok or > ReplyStatus.Busy
-            || BinaryPrimitives.ReadUInt16LittleEndian(message[2..]) != (ushort)Operation.GetFolderSizes
+            || (status == ReplyStatus.Ok && BinaryPrimitives.ReadUInt16LittleEndian(message[2..]) != (ushort)Operation.GetFolderSizes)
             || count > MaxFolders
             || (status != ReplyStatus.Ok && count != 0)
             || body.Length != count * AnswerSize)
@@ -268,6 +293,79 @@ public static class Protocol
         }
 
         return new Reply(version, id, status, folders);
+    }
+
+    /// <summary>Builds a reply to a status request that succeeded, with its length in front.</summary>
+    /// <param name="id">The request it answers.</param>
+    /// <param name="showsSizes">Whether this caller gets folder sizes.</param>
+    /// <param name="volumes">What this caller may know about each volume.</param>
+    /// <returns>The bytes to send.</returns>
+    public static byte[] EncodeStatusReply(uint id, bool showsSizes, IReadOnlyList<VolumeReport> volumes)
+    {
+        ArgumentNullException.ThrowIfNull(volumes);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(volumes.Count, MaxVolumes);
+        byte[] message = Begin(HeaderSize + 8 + (VolumeSize * volumes.Count), Operation.GetStatus, id, out Span<byte> body);
+        BinaryPrimitives.WriteUInt16LittleEndian(body, (ushort)ReplyStatus.Ok);
+        BinaryPrimitives.WriteUInt16LittleEndian(body[2..], (ushort)volumes.Count);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[4..], showsSizes ? ShowsSizes : 0);
+        body = body[8..];
+        foreach (VolumeReport volume in volumes)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(body, volume.Letter);
+            BinaryPrimitives.WriteUInt16LittleEndian(body[2..], (ushort)volume.Status);
+            BinaryPrimitives.WriteUInt32LittleEndian(body[4..], (uint)volume.Problem);
+            body = body[VolumeSize..];
+        }
+
+        return message;
+    }
+
+    /// <summary>Parses a reply to a status request.</summary>
+    /// <param name="message">The message without its length.</param>
+    /// <param name="id">The request it answers.</param>
+    /// <returns>The report.</returns>
+    /// <exception cref="InvalidDataException">The reply is malformed.</exception>
+    public static ServiceReport DecodeStatusReply(ReadOnlySpan<byte> message, out uint id)
+    {
+        const int start = HeaderSize + 8;
+        if (message.Length < start
+            || BinaryPrimitives.ReadUInt16LittleEndian(message) != Version
+            || BinaryPrimitives.ReadUInt16LittleEndian(message[8..]) != (ushort)ReplyStatus.Ok)
+        {
+            // A refusal looks the same for every operation.
+            Reply refusal = DecodeReply(message);
+            id = refusal.Id;
+            return refusal.Status != ReplyStatus.Ok
+                ? new ServiceReport(refusal.Status, false, [])
+                : throw new InvalidDataException("The reply is not a status.");
+        }
+
+        id = BinaryPrimitives.ReadUInt32LittleEndian(message[4..]);
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(message[10..]);
+        uint flags = BinaryPrimitives.ReadUInt32LittleEndian(message[12..]);
+        ReadOnlySpan<byte> body = message[start..];
+        if (BinaryPrimitives.ReadUInt16LittleEndian(message[2..]) != (ushort)Operation.GetStatus
+            || count > MaxVolumes || flags > ShowsSizes || body.Length != count * VolumeSize)
+        {
+            throw new InvalidDataException("The reply is malformed.");
+        }
+
+        var volumes = new VolumeReport[count];
+        for (int i = 0; i < count; i++)
+        {
+            char letter = (char)BinaryPrimitives.ReadUInt16LittleEndian(body);
+            ushort status = BinaryPrimitives.ReadUInt16LittleEndian(body[2..]);
+            uint problem = BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
+            if (letter is < 'A' or > 'Z' || status is < (ushort)VolumeStatus.Ready or > (ushort)VolumeStatus.Unavailable || problem > (uint)VolumeProblem.Other)
+            {
+                throw new InvalidDataException("A volume in the reply is malformed.");
+            }
+
+            volumes[i] = new VolumeReport(letter, (VolumeStatus)status, (VolumeProblem)problem);
+            body = body[VolumeSize..];
+        }
+
+        return new ServiceReport(ReplyStatus.Ok, flags == ShowsSizes, volumes);
     }
 
     /// <summary>Reads one message.</summary>

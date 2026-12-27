@@ -3,6 +3,7 @@
     <Platform Name="x64" />
   </Configurations>
   <Folder Name="/src/">
+    <Project Path="src/FolderSize.Cli/FolderSize.Cli.csproj" />
     <Project Path="src/FolderSize.Indexing/FolderSize.Indexing.csproj" />
     <Project Path="src/FolderSize.Ipc/FolderSize.Ipc.csproj" />
     <Project Path="src/FolderSize.Service.Host/FolderSize.Service.Host.csproj" />

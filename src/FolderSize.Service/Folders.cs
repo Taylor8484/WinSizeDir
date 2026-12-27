@@ -2,6 +2,7 @@
 
 using System;
 using System.Buffers;
+using System.Collections.Generic;
 using System.ComponentModel;
 using FolderSize.Indexing;
 using FolderSize.Indexing.Native;
@@ -17,6 +18,10 @@ public interface IFolderTotals
     /// <param name="folder">The folder.</param>
     /// <returns>The answer; NotAvailable when the volume or folder is not indexed.</returns>
     FolderAnswer Find(FolderIdentity folder);
+
+    /// <summary>The state of every volume there should be totals for, problems included.</summary>
+    /// <returns>One report per volume.</returns>
+    IReadOnlyList<VolumeReport> Report();
 }
 
 /// <summary>A folder, by identity.</summary>

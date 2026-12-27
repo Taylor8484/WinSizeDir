@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\FolderSize.Cli\FolderSize.Cli.csproj" />
     <ProjectReference Include="..\..\src\FolderSize.Service\FolderSize.Service.csproj" />
     <ProjectReference Include="..\..\src\FolderSize.Storage\FolderSize.Storage.csproj" />
   </ItemGroup>

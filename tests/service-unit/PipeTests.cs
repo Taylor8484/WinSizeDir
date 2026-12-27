@@ -29,6 +29,10 @@ internal sealed class FakeTotals : IFolderTotals
         _folders[Folders.Identify(handle)!.Value] = new FolderAnswer(FolderStatus.Ready, bytes);
     }
 
+    public IReadOnlyList<VolumeReport> Volumes { get; set; } = [];
+
+    public IReadOnlyList<VolumeReport> Report() => Volumes;
+
     public FolderAnswer Find(FolderIdentity folder) => _folders.GetValueOrDefault(folder, new FolderAnswer(FolderStatus.NotAvailable, 0));
 }
 
@@ -218,7 +222,11 @@ internal static class PipeTests
         Check.Equal(0, taken);
     }
 
-    private static void ClientSendsNothingToAnotherOwner()
+    private static void ClientSendsNothingToAnotherOwner() =>
+        WithFalseService(name => Check.Throws<SecurityException>(() => FolderSizeClient.Connect(TimeSpan.FromSeconds(5), name)));
+
+    /// <summary>Runs a client against a pipe that is not the service's, and checks that it sends nothing.</summary>
+    public static void WithFalseService(Action<string> client)
     {
         // What an ordinary user could create: a pipe that they own.
         string name = "foldersize-test-" + Guid.NewGuid().ToString("N");
@@ -234,7 +242,7 @@ internal static class PipeTests
         security.AddAccessRule(new PipeAccessRule(me.User!, PipeAccessRights.FullControl, AccessControlType.Allow));
         using NamedPipeServerStream fake = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
         Task accept = fake.WaitForConnectionAsync();
-        Check.Throws<SecurityException>(() => FolderSizeClient.Connect(TimeSpan.FromSeconds(5), name));
+        client(name);
         accept.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
         Check.True(IsClosed(fake)); // Closed without a byte.
     }

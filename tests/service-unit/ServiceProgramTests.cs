@@ -64,6 +64,7 @@ internal static partial class ServiceProgramTests
             Step("answers from a new index", AnswersFromNewIndex);
             Step("runs with the reduced identity", RunsWithReducedIdentity);
             Step("follows changes", FollowsChanges);
+            Step("answers the command-line tool", () => AnswersTool(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
             Step("applies the setting and the folder check", AppliesSettingAndFolderCheck);
             Step("catches up after a stop", CatchesUpAfterStop);
             Step("recovers from being killed", RecoversFromKill);
@@ -165,6 +166,13 @@ internal static partial class ServiceProgramTests
         WaitFor(Root + "later", new(FolderStatus.Ready, 0));
     }
 
+    private static void AnswersTool(string tool)
+    {
+        Check.True(Run(tool, out string output, "size", Root + "empty", Root + "missing") == 1, output);
+        Check.True(output.StartsWith(@"T:\empty: 2.9 KB (3,000 bytes)", StringComparison.Ordinal) && output.Contains(@"T:\missing: no size", StringComparison.Ordinal), output);
+        Check.True(Run(tool, out output, "status") == 0 && output.Contains(@"Drive T:\ up to date", StringComparison.Ordinal), output);
+    }
+
     private static void AppliesSettingAndFolderCheck()
     {
         Reply AsUser(params string[] folders) => SecondUserTests.As(SecondUserTests.Interactive, () => Ask(folders));
@@ -243,6 +251,7 @@ internal static partial class ServiceProgramTests
             Thread.Sleep(100);
         }
 
+        WaitUntil(() => CliTests.Run(Protocol.PipeName, "status").Output.Contains("must create one", StringComparison.Ordinal));
         CreateJournal(); // And it recovers by itself.
         WaitFor(Root + "later", new(FolderStatus.Ready, 2001));
     }

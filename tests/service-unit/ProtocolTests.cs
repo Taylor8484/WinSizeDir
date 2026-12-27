@@ -17,6 +17,8 @@ internal static class ProtocolTests
     {
         yield return (nameof(RequestsRoundTrip), RequestsRoundTrip);
         yield return (nameof(RepliesRoundTrip), RepliesRoundTrip);
+        yield return (nameof(StatusRoundTrips), StatusRoundTrips);
+        yield return (nameof(DamagedStatusRepliesAreRefused), DamagedStatusRepliesAreRefused);
         yield return (nameof(RequestLimitsHold), RequestLimitsHold);
         yield return (nameof(DamagedRequestsAreRefused), DamagedRequestsAreRefused);
         yield return (nameof(DamagedRepliesAreRefused), DamagedRepliesAreRefused);
@@ -29,7 +31,7 @@ internal static class ProtocolTests
     {
         // The third name holds an unpaired surrogate, which NTFS allows.
         string[] sent = [@"C:\", @"C:\Users\Ünï", "C:\\\uD800x"];
-        Check.Equal(ReplyStatus.Ok, Protocol.DecodeRequest(Body(Protocol.EncodeRequest(7, sent)), out uint id, out string[] folders));
+        Check.Equal(ReplyStatus.Ok, Protocol.DecodeRequest(Body(Protocol.EncodeRequest(7, sent)), out uint id, out _, out string[] folders));
         Check.Equal(7u, id);
         Check.True(sent.SequenceEqual(folders));
     }
@@ -46,15 +48,57 @@ internal static class ProtocolTests
         Check.Equal(ReplyStatus.NotPermitted, Protocol.DecodeReply(Body(Protocol.EncodeReply(9, ReplyStatus.NotPermitted, []))).Status);
     }
 
+    private static void StatusRoundTrips()
+    {
+        byte[] request = Protocol.EncodeStatusRequest(5);
+        Check.Equal(ReplyStatus.Ok, Protocol.DecodeRequest(Body(request), out uint id, out Operation operation, out string[] folders));
+        Check.True(id == 5 && operation == Operation.GetStatus && folders.Length == 0);
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest([.. Body(request), 0], out _, out _, out _));
+
+        VolumeReport[] sent = [new('C', VolumeStatus.Ready, VolumeProblem.None), new('Z', VolumeStatus.Unavailable, VolumeProblem.Other)];
+        ServiceReport report = Protocol.DecodeStatusReply(Body(Protocol.EncodeStatusReply(6, true, sent)), out id);
+        Check.True(id == 6 && report.Status == ReplyStatus.Ok && report.ShowsSizes && sent.SequenceEqual(report.Volumes));
+        report = Protocol.DecodeStatusReply(Body(Protocol.EncodeReply(7, ReplyStatus.NotPermitted, [])), out id);
+        Check.True(id == 7 && report.Status == ReplyStatus.NotPermitted && !report.ShowsSizes && report.Volumes.Count == 0);
+
+        // One kind of reply is never taken for the other.
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeStatusReply(Body(Protocol.EncodeReply(8, ReplyStatus.Ok, [new(FolderStatus.Ready, 5)])), out _));
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeReply(Body(Protocol.EncodeStatusReply(8, true, sent))));
+    }
+
+    private static void DamagedStatusRepliesAreRefused()
+    {
+        byte[] good = Protocol.EncodeStatusReply(3, false, [new('C', VolumeStatus.Ready, 0), new('D', VolumeStatus.Unavailable, VolumeProblem.NoJournal)]);
+        var random = new Random(3);
+        for (int i = 0; i < 200_000; i++)
+        {
+            byte[] bad = [.. good];
+            for (int n = random.Next(1, 5); n > 0; n--)
+            {
+                bad[random.Next(4, bad.Length)] = (byte)random.Next(256);
+            }
+
+            try
+            {
+                ServiceReport report = Protocol.DecodeStatusReply(bad.AsSpan(4, random.Next(bad.Length - 3)), out _);
+                Check.True(report.Status == ReplyStatus.Ok || report.Volumes.Count == 0);
+                Check.True(report.Volumes.All(v => v.Letter is >= 'A' and <= 'Z' && v.Status != VolumeStatus.None && Enum.IsDefined(v.Status) && Enum.IsDefined(v.Problem)));
+            }
+            catch (InvalidDataException)
+            {
+            }
+        }
+    }
+
     private static void RequestLimitsHold()
     {
         Check.Throws<ArgumentException>(() => Protocol.EncodeRequest(1, []));
         Check.Throws<ArgumentException>(() => Protocol.EncodeRequest(1, [.. Enumerable.Repeat(@"C:\", Protocol.MaxFolders + 1)]));
         Check.Throws<ArgumentException>(() => Protocol.EncodeRequest(1, [new string('x', 40_000)]));
         byte[] most = Protocol.EncodeRequest(1, [.. Enumerable.Repeat(@"C:\", Protocol.MaxFolders)]);
-        Check.Equal(ReplyStatus.Ok, Protocol.DecodeRequest(Body(most), out _, out _));
+        Check.Equal(ReplyStatus.Ok, Protocol.DecodeRequest(Body(most), out _, out _, out _));
         most[13]++; // The count's high byte: 512 folders.
-        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(most), out _, out _));
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(most), out _, out _, out _));
     }
 
     private static void DamagedRequestsAreRefused()
@@ -62,17 +106,17 @@ internal static class ProtocolTests
         byte[] good = Protocol.EncodeRequest(3, [@"C:\a", @"D:\bcd"]);
         for (int length = 0; length < good.Length - 4; length++)
         {
-            Check.True(Protocol.DecodeRequest(good.AsSpan(4, length), out _, out string[] none) != ReplyStatus.Ok && none.Length == 0);
+            Check.True(Protocol.DecodeRequest(good.AsSpan(4, length), out _, out _, out string[] none) != ReplyStatus.Ok && none.Length == 0);
         }
 
-        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest([.. Body(good), 0], out _, out _)); // Something left over.
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest([.. Body(good), 0], out _, out _, out _)); // Something left over.
         byte[] version = [.. good];
         version[4] = 2;
-        Check.Equal(ReplyStatus.WrongVersion, Protocol.DecodeRequest(Body(version), out uint id, out _));
+        Check.Equal(ReplyStatus.WrongVersion, Protocol.DecodeRequest(Body(version), out uint id, out _, out _));
         Check.Equal(3u, id);
         byte[] operation = [.. good];
         operation[6] = 9;
-        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(operation), out _, out _));
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(operation), out _, out _, out _));
 
         var random = new Random(1);
         for (int i = 0; i < 200_000; i++)
@@ -83,8 +127,8 @@ internal static class ProtocolTests
                 bad[random.Next(4, bad.Length)] = (byte)random.Next(256);
             }
 
-            ReplyStatus status = Protocol.DecodeRequest(bad.AsSpan(4, random.Next(bad.Length - 3)), out _, out string[] folders);
-            Check.True((status == ReplyStatus.Ok) == (folders.Length > 0) && folders.Sum(f => 2 + (2 * f.Length)) <= bad.Length);
+            ReplyStatus status = Protocol.DecodeRequest(bad.AsSpan(4, random.Next(bad.Length - 3)), out _, out Operation asked, out string[] folders);
+            Check.True((status == ReplyStatus.Ok) == (asked != Operation.None) && (asked == Operation.GetFolderSizes) == (folders.Length > 0) && folders.Sum(f => 2 + (2 * f.Length)) <= bad.Length);
         }
     }
 

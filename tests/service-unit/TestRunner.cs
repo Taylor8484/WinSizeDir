@@ -21,6 +21,7 @@ internal static class TestRunner
         tests.AddRange(ProtocolTests.All());
         tests.AddRange(PolicyTests.All());
         tests.AddRange(PipeTests.All());
+        tests.AddRange(CliTests.All());
         tests.AddRange(SecondUserTests.All(withTestUser));
         tests.AddRange(ServiceProgramTests.All(withTestUser ? program : null));
 

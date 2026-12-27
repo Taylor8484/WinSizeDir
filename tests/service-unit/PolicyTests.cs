@@ -27,6 +27,7 @@ internal static class PolicyTests
             Check.Equal(on, user.MaySeeTotals(on));
             Check.True(administrator.MaySeeTotals(on));
             Check.True(!background.MaySeeTotals(on));
+            Check.True(user.MaySeeStatus && administrator.MaySeeStatus && !background.MaySeeStatus && !(administrator with { IsSandboxed = true }).MaySeeStatus);
             foreach (Caller caller in new[] { user, administrator })
             {
                 Check.True(!(caller with { IsSandboxed = true }).MaySeeTotals(on));

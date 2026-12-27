@@ -29,6 +29,12 @@ public sealed record Caller(string UserSid, bool IsAdministrator, bool IsInterac
     public bool MaySeeTotals(bool showToEveryone) =>
         CanImpersonate && !IsSandboxed && (IsAdministrator || (showToEveryone && IsInteractive));
 
+    /// <summary>
+    /// Whether this caller may ask how the service is doing (threat model, P13). The setting does
+    /// not matter: without this, nobody could tell "turned off" from "broken".
+    /// </summary>
+    public bool MaySeeStatus => !IsSandboxed && (IsAdministrator || IsInteractive);
+
     /// <summary>Describes the user the current thread is acting as.</summary>
     /// <returns>The caller.</returns>
     /// <exception cref="Win32Exception">The thread is not impersonating anyone, or the token cannot be read.</exception>

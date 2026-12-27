@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -257,8 +258,9 @@ public sealed class PipeServer : IAsyncDisposable
                 return;
             }
 
-            ReplyStatus status = Protocol.DecodeRequest(message, out uint id, out string[] folders);
+            ReplyStatus status = Protocol.DecodeRequest(message, out uint id, out Operation operation, out string[] folders);
             FolderAnswer[] answers = [];
+            byte[]? report = null;
             if (status == ReplyStatus.Ok)
             {
                 Caller caller = AsClient(pipe, Caller.OfCurrentThread);
@@ -274,7 +276,13 @@ public sealed class PipeServer : IAsyncDisposable
                         return; // One connection belongs to one user.
                     }
 
-                    if (caller.MaySeeTotals(_showToEveryone()))
+                    bool sizes = caller.MaySeeTotals(_showToEveryone());
+                    if (operation == Operation.GetStatus && caller.MaySeeStatus)
+                    {
+                        // P13: what is wrong with a volume is for administrators.
+                        report = Protocol.EncodeStatusReply(id, sizes, [.. _totals.Report().Select(v => caller.IsAdministrator ? v : v with { Problem = VolumeProblem.None })]);
+                    }
+                    else if (operation == Operation.GetFolderSizes && sizes)
                     {
                         answers = Answer(pipe, folders);
                     }
@@ -286,7 +294,7 @@ public sealed class PipeServer : IAsyncDisposable
             }
 
             time.CancelAfter(_options.MessageTimeout);
-            await pipe.WriteAsync(Protocol.EncodeReply(id, status, answers), time.Token).ConfigureAwait(false);
+            await pipe.WriteAsync(report ?? Protocol.EncodeReply(id, status, answers), time.Token).ConfigureAwait(false);
             if (status is ReplyStatus.WrongVersion or ReplyStatus.BadRequest or ReplyStatus.Busy)
             {
                 // Closing the pipe would discard a reply not yet read, so let the client close first.

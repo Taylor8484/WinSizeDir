@@ -35,6 +35,7 @@ internal static partial class SecondUserTests
         yield return (nameof(UnelevatedAdministratorIsRecognised), PipeTests.Elevated(UnelevatedAdministratorIsRecognised));
         yield return (nameof(LowIntegrityIsSandboxed), PipeTests.Elevated(LowIntegrityIsSandboxed));
         yield return (nameof(SettingDecidesForOrdinaryUser), WithUser(withTestUser, SettingDecidesForOrdinaryUser));
+        yield return (nameof(StatusTellsOrdinaryUsersOnlyStates), WithUser(withTestUser, StatusTellsOrdinaryUsersOnlyStates));
         yield return (nameof(FolderCheckUsesCallersRights), WithUser(withTestUser, FolderCheckUsesCallersRights));
         yield return (nameof(OrdinaryUserCannotJoinAsServer), WithUser(withTestUser, OrdinaryUserCannotJoinAsServer));
         yield return (nameof(NetworkSignInIsKeptOut), WithUser(withTestUser, NetworkSignInIsKeptOut));
@@ -98,6 +99,20 @@ internal static partial class SecondUserTests
         f.ShowToEveryone = false; // Takes effect on a connection already open.
         Check.Equal(ReplyStatus.NotPermitted, Fixture.Wait(open.GetFolderSizesAsync([a], CancellationToken.None)).Status);
         open.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    private static void StatusTellsOrdinaryUsersOnlyStates()
+    {
+        using var f = new Fixture();
+        f.Totals.Volumes = [new('C', VolumeStatus.Ready, 0), new('D', VolumeStatus.Unavailable, VolumeProblem.NoJournal)];
+        const string volumes = "Drive C:\\ up to date\nDrive D:\\ unavailable\n";
+        (int code, string output, _) = As(Interactive, () => CliTests.Run(f.PipeName, "status"));
+        Check.Equal((0, "Service: running\nFolder sizes: not shown to you; an administrator can turn them on for everyone\n" + volumes), (code, output));
+        f.ShowToEveryone = true;
+        Check.Equal("Service: running\nFolder sizes: shown to you\n" + volumes, As(Interactive, () => CliTests.Run(f.PipeName, "status")).Output);
+        f.ShowToEveryone = false;
+        (code, output, string error) = As(Interactive, () => CliTests.Run(f.PipeName, "size", f.Folder("a", 5)));
+        Check.True(code == 3 && output.Length == 0 && error.Contains("does not show this to you", StringComparison.Ordinal), output + error);
     }
 
     private static void FolderCheckUsesCallersRights()

@@ -78,16 +78,32 @@ public sealed partial class FolderSizeClient : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(folders);
         uint id = unchecked(++_lastId);
-        await _pipe.WriteAsync(Protocol.EncodeRequest(id, folders), cancellationToken).ConfigureAwait(false);
-        byte[] message = await Protocol.ReadMessageAsync(_pipe, cancellationToken).ConfigureAwait(false)
-            ?? throw new EndOfStreamException("The service closed the connection.");
-        Reply reply = Protocol.DecodeReply(message);
+        Reply reply = Protocol.DecodeReply(await AskAsync(Protocol.EncodeRequest(id, folders), cancellationToken).ConfigureAwait(false));
         if (reply.Id != id || (reply.Status == ReplyStatus.Ok && reply.Folders.Count != folders.Count))
         {
             throw new InvalidDataException("The reply does not match the request.");
         }
 
         return reply;
+    }
+
+    /// <summary>Asks for the service's status, as far as this user may know it.</summary>
+    /// <param name="cancellationToken">Ends the wait; the connection cannot be used afterwards.</param>
+    /// <returns>The report.</returns>
+    /// <exception cref="IOException">The connection was closed.</exception>
+    /// <exception cref="InvalidDataException">The reply is malformed.</exception>
+    public async Task<ServiceReport> GetStatusAsync(CancellationToken cancellationToken)
+    {
+        uint id = unchecked(++_lastId);
+        ServiceReport report = Protocol.DecodeStatusReply(await AskAsync(Protocol.EncodeStatusRequest(id), cancellationToken).ConfigureAwait(false), out uint answered);
+        return answered == id ? report : throw new InvalidDataException("The reply does not match the request.");
+    }
+
+    private async Task<byte[]> AskAsync(byte[] request, CancellationToken cancellationToken)
+    {
+        await _pipe.WriteAsync(request, cancellationToken).ConfigureAwait(false);
+        return await Protocol.ReadMessageAsync(_pipe, cancellationToken).ConfigureAwait(false)
+            ?? throw new EndOfStreamException("The service closed the connection.");
     }
 
     /// <inheritdoc />

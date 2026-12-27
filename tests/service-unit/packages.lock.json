@@ -47,6 +47,12 @@
           "SQLitePCLRaw.core": "2.1.13"
         }
       },
+      "foldersize": {
+        "type": "Project",
+        "dependencies": {
+          "FolderSize.Ipc": "[1.0.0, )"
+        }
+      },
       "foldersize.indexing": {
         "type": "Project"
       },

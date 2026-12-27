@@ -54,8 +54,12 @@ jobs:
         run: dotnet run --project tests/storage-unit -c Debug --no-build
 
       # Self-contained, as it will ship: LocalSystem has no .NET runtime to find here.
-      - name: Publish the service program
-        run: dotnet publish src/FolderSize.Service.Host -c Release --self-contained -o (Join-Path $env:RUNNER_TEMP 'service')
+      - name: Publish the service program and the command-line tool
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $out = Join-Path $env:RUNNER_TEMP 'service'
+          dotnet publish src/FolderSize.Service.Host -c Release --self-contained -o $out
+          dotnet publish src/FolderSize.Cli -c Release --self-contained -o $out
 
       # The runner is discarded afterwards, so these may create a local account, a virtual
       # disk and a Windows service.
