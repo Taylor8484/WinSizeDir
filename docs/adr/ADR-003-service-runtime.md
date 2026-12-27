@@ -12,6 +12,8 @@ See the specification section above. Summarize here when this ADR is next revise
 
 The service and core are C# on .NET 10 LTS, self-contained. Native AOT only if measurements justify it.
 
+The service runs as LocalSystem with unneeded privileges removed and a restricted service SID (maintainer, 2026-12-27; ADR-008).
+
 ## Evidence
 
 None yet.
@@ -19,10 +21,10 @@ None yet.
 ## Open points and acceptance gates
 
 - Idle working set measurement against the 50 MB aspiration.
-- Service identity (with ADR-008). The code needs only backup privilege and read-only volume handles.
-  - Test whether a per-service account is enough. Microsoft documents that opening a volume needs administrative privileges ([CreateFileW, "Physical Disks and Volumes"](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)), so it may not be.
-  - If LocalSystem is needed, declare the service's required privileges so the others are removed from its token, and give it a restricted service SID. Keep the impersonation privilege: the check in ADR-008 needs it.
-  - `ProtectedDirectory` admits only SYSTEM and Administrators; another identity would have to be added there.
+- Service identity: test the reduced LocalSystem identity on Windows.
+  - Declare the required privileges, so Windows removes the others from the token. Keep impersonation: the check in ADR-008 needs it.
+  - Backup privilege is probably not needed. The layout query worked as LocalSystem without it (ADR-001) [M]; only reparse-tag lookups and the fallback directory provider use it. Test before declaring it.
+  - `ProtectedDirectory` admits only SYSTEM and Administrators. A restricted service SID needs its own write access, so the class must accept that one SID, or the service cannot write its index [A].
 
 ## Alternatives, trade-offs, limitations, rollback
 

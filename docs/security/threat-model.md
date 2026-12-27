@@ -1,6 +1,6 @@
 # Threat model: service, pipe and Explorer adapter
 
-**Status:** Draft, 2026-12-27. The decisions in section 8 are the maintainer's.  
+**Status:** Draft, 2026-12-27. Section 8 is decided; the controls are not built or tested.  
 **Covers:** version 1 as specified in `SPEC.md`. The indexing and storage libraries exist; the service, pipe, installer, map helper and product adapter do not.  
 **Labels:** [M] measured by the project, [D] documented by Microsoft, [A] assumption or reasoning, to be tested.
 
@@ -63,7 +63,7 @@ flowchart LR
 | ID | Threat | Control | State |
 |---|---|---|---|
 | P1 | A user asks about a folder they may not list | The service opens the folder as the caller, with list access, and looks up the file ID from that handle (ADR-008). If impersonation fails, the request is refused | Planned |
-| P2 | A total reveals the size of files the caller may not list | The administrator's setting, off by default. When on, this is an accepted risk: section 7, R1 | Planned |
+| P2 | A total reveals the size of files the caller may not list | The administrator's setting, off by default; administrators always see totals (decision 1). When on, this is an accepted risk: section 7, R1 | Planned |
 | P3 | The answer reveals whether a hidden folder exists | One answer for "not allowed", "does not exist" and "not indexed". A caller can learn the difference by opening the folder directly; the service must not add to it | Planned |
 | P4 | A path is swapped between the check and the lookup | One open, and only its handle is used afterwards. No second lookup by name | Planned |
 | P5 | A path is redirected: network path, device path, substituted drive, junction | Accept only absolute local paths or a volume GUID with a file ID. Drive letters resolve in the caller's own session while impersonating [A], so the handle's volume GUID must match an indexed volume. Open the folder itself, not a junction's target | Planned |
@@ -102,7 +102,7 @@ flowchart LR
 | M3 | The download helper is compromised | Low privilege, no access to the index, and no pipe rights beyond an ordinary user's. The service never parses downloads | Planned |
 | S1 | Program files or settings are changed by a user | Protected install folder; settings writable by administrators only; libraries loaded only from the install folder | Planned |
 | S2 | A silent or repeated install turns the setting on | An unattended install leaves it off unless it is named explicitly. An upgrade keeps the current value | Planned |
-| S3 | A bug in the service gives an attacker its rights | Managed code, a small protocol, and a reduced identity: decision 3 | Open |
+| S3 | A bug in the service gives an attacker its rights | Managed code, a small protocol, and a reduced identity: decision 3 | Planned |
 | S4 | A faulty adapter crash-loops Explorer | The spike's crash breaker, with a count that survives restarts (ADR-002) | Planned |
 
 ### Findings that change earlier records
@@ -114,21 +114,21 @@ flowchart LR
 
 | ID | Risk | Why it is accepted |
 |---|---|---|
-| R1 | **With the setting on, users can work out sizes they may not see.** `C:\Users` is normally listable, and its total includes every profile. On a computer with two users, each can subtract their own folder, get the other's size to the byte, and watch it change. An exact size can also hint at which known files are present | Accepted in 2026-11-28's simple policy, so the administrator must be told plainly. Per-user filtering is the real fix and is deferred. Rounding would only blur it |
+| R1 | **With the setting on, users can work out sizes they may not see.** `C:\Users` is normally listable, and its total includes every profile. On a computer with two users, each can subtract their own folder, get the other's size to the byte, and watch it change. An exact size can also hint at which known files are present | Accepted with the simple policy of 2026-11-28, so the administrator must be told plainly. Per-user filtering is the real fix and is deferred. Rounding would only blur it |
 | R2 | Reducing the service's identity does not contain a full compromise | Raw volume access reads everything. The reduction limits accidents and some attacks |
 | R3 | A user can make shared folders' totals read as unknown | It wastes a feature and reveals nothing |
 | R4 | Deleted names may remain in the protected database | Administrators only |
 | R5 | A user's own malware can read the totals that user can | It can already list the same folders |
 
-## 8. Decisions for the maintainer
+## 8. Decisions taken by the maintainer, 2026-12-27
 
-**1. What happens while the setting is off?** Explorer normally runs without elevation, even for administrators.
+**1. While the setting is off, administrators still see totals**, elevated or not. Explorer normally runs without elevation even for administrators, so requiring elevation would leave it blank for everyone.
 
-- **A (recommended):** members of Administrators still see totals, elevated or not. The service looks for the Administrators group in the token, including when Windows has marked it deny-only, and refuses sandboxed and low-integrity callers. Cost: an administrator's unelevated programs can learn sizes.
-- **B:** only elevated programs get totals. Explorer then shows nothing to anyone, and the product appears not to work until the setting is turned on.
-- **C:** nobody gets totals.
+- The service looks for the Administrators group in the caller's token, including when Windows has marked it deny-only, and refuses sandboxed and low-integrity callers.
+- Cost, accepted: an administrator's unelevated programs can learn sizes.
+- Rejected: elevated programs only; nobody.
 
-**2. What does the installer say?** Proposed, assuming 1A:
+**2. The installer says:**
 
 > **Show folder sizes to everyone who uses this computer**
 >
@@ -138,16 +138,12 @@ flowchart LR
 >
 > If this is off, only administrators see folder sizes. You can change this later.
 
-**3. Which identity does the service use?**
+**3. The service runs as LocalSystem with a reduced identity:** all but the needed privileges removed (impersonation stays; backup only if a test shows a need) and a restricted service SID. Windows removes undeclared privileges at start ([required privileges](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_required_privileges_infow)) [D].
 
-- **A (recommended):** LocalSystem with all but the needed privileges removed (impersonation; backup only if a test shows a need) and a restricted service SID. Windows removes undeclared privileges at start ([required privileges](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_required_privileges_infow)) [D].
-- **B:** a dedicated service account in Administrators. No real gain: it has administrator rights either way [A].
-- **C:** two processes, with a low-privilege one answering the pipe. Better isolation, but a second protocol to secure. Worth revisiting if the pipe grows beyond a few commands.
+- Rejected: a dedicated account in Administrators, which has administrator rights anyway [A].
+- Deferred: two processes, with a low-privilege one answering the pipe. Better isolation, but a second protocol to secure. Reconsider if the pipe grows beyond a few commands.
 
-**4. Who counts as an "interactive local user"?**
-
-- **A (recommended):** anyone whose token has the Interactive group. That includes Remote Desktop ([security identifiers](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers)) [D] and leaves out file sharing, services and scheduled tasks that run while the user is signed out [A].
-- **B:** only people at the computer itself, without Remote Desktop.
+**4. With the setting on, everyone signed in to a desktop sees totals, including through Remote Desktop.** The test is the Interactive group in the caller's token, which Remote Desktop sign-ins also carry ([security identifiers](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers)) [D]. It leaves out file sharing, services and scheduled tasks that run while the user is signed out [A].
 
 ## 9. Tests that must pass before real totals are served
 

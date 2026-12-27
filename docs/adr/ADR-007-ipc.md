@@ -20,10 +20,10 @@ None yet.
 
 Wire format, batch limits, refresh and invalidation model.
 
-The design must also cover:
+The design must also cover the threats P1 to P16 in [the threat model](../security/threat-model.md), in particular:
 
 - Creating the first pipe instance exclusively, so another local process cannot take the pipe name first and pose as the service.
-- The adapter verifying the server's identity before it trusts an answer.
+- Every client, the command line included, checking that the pipe belongs to SYSTEM or Administrators before it writes anything. A false server could otherwise act as the user (threat model, P7).
 - An explicit access control list, remote clients rejected, bounded messages and batches, and per-client rate limits (§9).
 - The adapter's response parser. It is C++ inside Explorer, so it needs the same bounds checks and malformed-input tests as `core/module_identity.cpp`.
 - Requests resolved as ADR-008 describes: the service opens the folder as the caller and looks up the file ID, never a name path in the database.
