@@ -4,7 +4,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
@@ -40,8 +39,14 @@ public sealed class PipeServerOptions
     /// <summary>How long a later request may take to arrive, counted from the reply before it.</summary>
     public TimeSpan IdleTimeout { get; init; } = TimeSpan.FromMinutes(1);
 
-    /// <summary>After this long, the folders of a request not yet opened are answered Busy.</summary>
+    /// <summary>After this long a request is answered, with Busy for the folders not yet opened.</summary>
     public TimeSpan RequestBudget { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>Most requests of one user with folders still being opened, those already answered included.</summary>
+    public int MaxLookupsPerUser { get; init; } = 8;
+
+    /// <summary>Opens a folder as the caller; replaced in tests.</summary>
+    internal Func<string, SafeFileHandle?> OpenFolder { get; init; } = Folders.Open;
 }
 
 /// <summary>
@@ -284,7 +289,7 @@ public sealed class PipeServer : IAsyncDisposable
                     }
                     else if (operation == Operation.GetFolderSizes && sizes)
                     {
-                        answers = Answer(pipe, folders);
+                        answers = await AnswerAsync(pipe, user, folders).ConfigureAwait(false);
                     }
                     else
                     {
@@ -305,50 +310,48 @@ public sealed class PipeServer : IAsyncDisposable
         }
     }
 
-    private FolderAnswer[] Answer(NamedPipeServerStream pipe, string[] folders)
+    private async Task<FolderAnswer[]> AnswerAsync(NamedPipeServerStream pipe, string user, string[] folders)
     {
         var answers = new FolderAnswer[folders.Length];
-        var handles = new SafeFileHandle?[folders.Length];
-        try
+        Array.Fill(answers, new FolderAnswer(FolderStatus.Busy, 0));
+
+        // Lookups that outlive their request still count, for this user and in all.
+        string key = "lookups " + user;
+        if (!_connections.TryTake(key, _options.MaxLookupsPerUser))
         {
-            var clock = Stopwatch.StartNew();
-            _ = AsClient(pipe, () =>
-            {
-                for (int i = 0; i < folders.Length; i++)
-                {
-                    if (clock.Elapsed > _options.RequestBudget)
-                    {
-                        answers[i] = new FolderAnswer(FolderStatus.Busy, 0);
-                    }
-                    else if (Folders.Accept(folders[i]) is string path)
-                    {
-                        handles[i] = Folders.Open(path); // P1
-                    }
-                }
-
-                return 0;
-            });
-
-            for (int i = 0; i < folders.Length; i++)
-            {
-                if (answers[i].Status == FolderStatus.None)
-                {
-                    // P3: every reason for having no answer looks the same.
-                    answers[i] = handles[i] is SafeFileHandle handle && Folders.Identify(handle) is FolderIdentity folder
-                        ? _totals.Find(folder)
-                        : new FolderAnswer(FolderStatus.NotAvailable, 0);
-                }
-            }
-
             return answers;
         }
-        finally
+
+        if (!_connections.TryTake("lookups", _options.MaxConnections))
         {
-            foreach (SafeFileHandle? handle in handles)
-            {
-                handle?.Dispose();
-            }
+            _connections.Release(key);
+            return answers;
         }
+
+        var lookup = new FolderLookup(folders, folder => Identify(pipe, folder), () =>
+        {
+            _connections.Release("lookups");
+            _connections.Release(key);
+        });
+        (FolderIdentity?[] found, int reached) = await lookup.RunAsync(_options.RequestBudget).ConfigureAwait(false);
+        for (int i = 0; i < reached; i++)
+        {
+            // P3: every reason for having no answer looks the same.
+            answers[i] = found[i] is FolderIdentity folder ? _totals.Find(folder) : new FolderAnswer(FolderStatus.NotAvailable, 0);
+        }
+
+        return answers;
+    }
+
+    private FolderIdentity? Identify(NamedPipeServerStream pipe, string folder)
+    {
+        if (Folders.Accept(folder) is not string path)
+        {
+            return null;
+        }
+
+        using SafeFileHandle? handle = AsClient(pipe, () => _options.OpenFolder(path)); // P1
+        return handle is null ? null : Folders.Identify(handle);
     }
 
     /// <summary>Runs <paramref name="body"/> on this thread as the user who sent the last message.</summary>

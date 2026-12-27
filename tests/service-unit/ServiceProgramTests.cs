@@ -36,7 +36,7 @@ internal static partial class ServiceProgramTests
     private static readonly string Work = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "foldersize-test-" + Guid.NewGuid().ToString("N"));
 
-    private static readonly string Disk = Work + ".vhdx";
+    private static VirtualDisk? _disk;
 
     public static IEnumerable<(string, Action)> All(string? program)
     {
@@ -93,14 +93,7 @@ internal static partial class ServiceProgramTests
 
     private static void CreateDisk()
     {
-        string script = Work + ".txt";
-        File.WriteAllLines(script,
-        [
-            $"create vdisk file=\"{Disk}\" maximum=256 type=expandable", $"select vdisk file=\"{Disk}\"", "attach vdisk", "create partition primary",
-            $"format fs=ntfs label={VolumeIndexer.TestVolumeLabel} quick", $"assign letter={Letter[0]}",
-        ]);
-        Must("diskpart.exe", "/s", script);
-        File.Delete(script);
+        _disk = new VirtualDisk(Letter[0], 256);
         CreateJournal();
         File.WriteAllBytes(Path.Combine(Directory.CreateDirectory(Root + @"secret-name\inside").FullName, "a.bin"), new byte[3000]);
         File.WriteAllBytes(Root + @"secret-name\b.bin", new byte[500]);
@@ -108,7 +101,7 @@ internal static partial class ServiceProgramTests
         Directory.CreateSymbolicLink(Root + "link", Root + "secret-name");
     }
 
-    private static void CreateJournal() => Must("fsutil.exe", "usn", "createjournal", Letter, "m=4194304", "a=1048576");
+    private static void CreateJournal() => _disk!.CreateJournal();
 
     private static void Install(string program)
     {
@@ -291,15 +284,7 @@ internal static partial class ServiceProgramTests
         _ = Run("sc.exe", "delete", Service);
         Registry.LocalMachine.DeleteSubKeyTree(SettingsKey, throwOnMissingSubKey: false);
         Registry.LocalMachine.DeleteSubKeyTree(LogKey, throwOnMissingSubKey: false);
-        if (File.Exists(Disk))
-        {
-            string script = Work + ".txt";
-            File.WriteAllLines(script, [$"select vdisk file=\"{Disk}\"", "detach vdisk"]);
-            _ = Run("diskpart.exe", "/s", script);
-            File.Delete(script);
-            File.Delete(Disk);
-        }
-
+        _disk?.Dispose();
         if (Directory.Exists(Work))
         {
             Directory.Delete(Work, recursive: true);
@@ -381,7 +366,7 @@ internal static partial class ServiceProgramTests
         return output;
     }
 
-    private static void Must(string file, params string[] arguments)
+    internal static void Must(string file, params string[] arguments)
     {
         int code = Run(file, out string output, arguments);
         Check.True(code == 0, $"{file} {string.Join(' ', arguments)} ended with {code}: {output}");

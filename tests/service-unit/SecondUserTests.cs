@@ -6,11 +6,13 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
 using FolderSize.Ipc;
 using FolderSize.Storage;
 using FolderSize.Tests.Shared;
@@ -37,6 +39,9 @@ internal static partial class SecondUserTests
         yield return (nameof(SettingDecidesForOrdinaryUser), WithUser(withTestUser, SettingDecidesForOrdinaryUser));
         yield return (nameof(StatusTellsOrdinaryUsersOnlyStates), WithUser(withTestUser, StatusTellsOrdinaryUsersOnlyStates));
         yield return (nameof(FolderCheckUsesCallersRights), WithUser(withTestUser, FolderCheckUsesCallersRights));
+        yield return (nameof(StuckUserDoesNotStopOthers), WithUser(withTestUser, StuckUserDoesNotStopOthers));
+        yield return (nameof(SwappedFolderGivesNothingAway), WithUser(withTestUser, SwappedFolderGivesNothingAway));
+        yield return (nameof(RedirectedDrivesGiveNothingAway), WithUser(withTestUser, RedirectedDrivesGiveNothingAway));
         yield return (nameof(OrdinaryUserCannotJoinAsServer), WithUser(withTestUser, OrdinaryUserCannotJoinAsServer));
         yield return (nameof(NetworkSignInIsKeptOut), WithUser(withTestUser, NetworkSignInIsKeptOut));
         yield return (nameof(ProtectedDirectoryIsClosedToOrdinaryUser), WithUser(withTestUser, ProtectedDirectoryIsClosedToOrdinaryUser));
@@ -143,6 +148,149 @@ internal static partial class SecondUserTests
 
         user.SetAccessControl(before);
         client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    // The ordinary user makes a folder of their own hang and uses up everything they may use.
+    private static void StuckUserDoesNotStopOthers()
+    {
+        using var f = new Fixture(new PipeServerOptions { RequestBudget = TimeSpan.FromSeconds(4), MaxLookupsPerUser = 2 }) { ShowToEveryone = true };
+        string a = f.Folder("a", 1);
+        string stuck = f.Folder("stuck", 2);
+        using HeldFolder held = As(Interactive, () => new HeldFolder(stuck));
+        FolderSizeClient[] clients = [As(Interactive, f.Connect), As(Interactive, f.Connect), As(Interactive, f.Connect)];
+        Task<Reply>[] waiting = [.. clients.Take(2).Select(c => c.GetFolderSizesAsync([stuck], CancellationToken.None))];
+        PipeTests.Until(() => Fixture.Wait(clients[2].GetFolderSizesAsync([a], CancellationToken.None)).Folders[0].Status == FolderStatus.Busy, seconds: 3);
+        Check.Equal(1L, f.Ask(a).Folders[0].Bytes); // The other user is served meanwhile.
+        Check.True(waiting.All(w => !w.IsCompleted));
+        Check.True(waiting.All(w => Fixture.Wait(w).Folders[0].Status == FolderStatus.Busy));
+        foreach (FolderSizeClient client in clients)
+        {
+            client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    // While the user asks, the folder is replaced by a junction to one they may not list, and back.
+    private static void SwappedFolderGivesNothingAway()
+    {
+        const long Secret = 99;
+        using var f = new Fixture { ShowToEveryone = true };
+        string swap = f.Folder("swap", 1);
+        _ = f.Folder(@"swap\inner", 2);
+        string secret = f.Folder("secret", Secret);
+        _ = f.Folder(@"secret\inner", Secret);
+        Close(secret);
+        string junction = Path.Combine(f.Root, "junction");
+        ServiceProgramTests.Must("cmd.exe", "/c", "mklink", "/J", junction, secret);
+
+        using var stop = new CancellationTokenSource();
+        long swaps = 0;
+        var swapper = Task.Run(() =>
+        {
+            string real = Path.Combine(f.Root, "real");
+            while (!stop.IsCancellationRequested)
+            {
+                Move(swap, real);
+                Move(junction, swap);
+                Move(swap, junction);
+                Move(real, swap);
+                swaps++;
+            }
+        });
+
+        FolderSizeClient client = As(Interactive, f.Connect);
+        var seen = new Dictionary<FolderAnswer, int>();
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            foreach (FolderAnswer answer in Fixture.Wait(client.GetFolderSizesAsync([swap, swap + @"\inner"], CancellationToken.None)).Folders)
+            {
+                seen[answer] = seen.GetValueOrDefault(answer) + 1;
+            }
+        }
+
+        stop.Cancel();
+        swapper.Wait();
+        client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        Console.WriteLine($"    note: {swaps} swaps; answers: {string.Join(", ", seen.Select(s => $"{s.Key.Status} {s.Key.Bytes}: {s.Value}"))}");
+        Check.True(seen.Keys.ToHashSet().SetEquals([new(FolderStatus.Ready, 1), new(FolderStatus.Ready, 2), new(FolderStatus.NotAvailable, 0)]));
+        Directory.Delete(junction); // The junction only.
+
+        static void Move(string from, string to)
+        {
+            for (int i = 0; ; i++)
+            {
+                try
+                {
+                    Directory.Move(from, to);
+                    return;
+                }
+                catch (IOException) when (i < 1000)
+                {
+                    Thread.Sleep(1); // Something inside is open at this moment.
+                }
+            }
+        }
+    }
+
+    private static void RedirectedDrivesGiveNothingAway()
+    {
+        const string Drive = "Y:";
+        using var f = new Fixture { ShowToEveryone = true };
+        string open = f.Folder("open", 5);
+        string secret = f.Folder("secret", 99);
+        Close(secret);
+        var nothing = new FolderAnswer(FolderStatus.NotAvailable, 0);
+        Check.True(!Directory.Exists(Drive + @"\"));
+
+        // This process's own drive letter: right for it, unknown to the other user.
+        Redirect(Drive, @"\??\" + secret, () =>
+        {
+            Check.Equal(99L, f.Ask(Drive + @"\").Folders[0].Bytes);
+            Check.Equal(nothing, As(Interactive, () => f.Ask(Drive + @"\")).Folders[0]);
+        });
+        Redirect(Drive, @"\??\UNC\localhost\C$", () => Check.Equal(nothing, f.Ask(Drive + @"\Windows").Folders[0]));
+
+        // The other user's own drive letter, pointing at what they may and may not list.
+        _ = As(Interactive, () =>
+        {
+            Redirect(Drive, @"\??\" + open, () =>
+            {
+                Check.True(Directory.Exists(Drive + @"\"));
+                Check.Equal(5L, f.Ask(Drive + @"\").Folders[0].Bytes);
+            });
+            Redirect(Drive, @"\??\" + secret, () => Check.Equal(nothing, f.Ask(Drive + @"\").Folders[0]));
+            return 0;
+        });
+
+        static void Redirect(string drive, string target, Action body)
+        {
+            const uint raw = 1;
+            const uint remove = 2;
+            const uint exact = 4;
+            if (!DefineDosDevice(raw, drive, target))
+            {
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            }
+
+            try
+            {
+                body();
+            }
+            finally
+            {
+                _ = DefineDosDevice(raw | remove | exact, drive, target);
+            }
+        }
+    }
+
+    private static void Close(string folder)
+    {
+        var closed = new DirectorySecurity();
+        closed.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        closed.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        new DirectoryInfo(folder).SetAccessControl(closed);
     }
 
     private static void OrdinaryUserCannotJoinAsServer()
@@ -266,6 +414,10 @@ internal static partial class SecondUserTests
             }
         }
     }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "DefineDosDeviceW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DefineDosDevice(uint flags, string device, string target);
 
     [LibraryImport("advapi32.dll", EntryPoint = "LogonUserW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]

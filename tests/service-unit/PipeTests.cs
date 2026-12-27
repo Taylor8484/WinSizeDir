@@ -56,6 +56,8 @@ internal sealed class Fixture : IDisposable
             MessageTimeout = limits.MessageTimeout,
             IdleTimeout = limits.IdleTimeout,
             RequestBudget = limits.RequestBudget,
+            MaxLookupsPerUser = limits.MaxLookupsPerUser,
+            OpenFolder = limits.OpenFolder,
         });
         _server.ConnectionFailed += (_, e) => Errors.Enqueue(e);
         _run = _server.RunAsync(_stop.Token);
@@ -120,7 +122,8 @@ internal static class PipeTests
         yield return (nameof(BadMessagesGetOneReplyAndClose), Elevated(BadMessagesGetOneReplyAndClose));
         yield return (nameof(ConnectionsPerUserAreLimited), Elevated(ConnectionsPerUserAreLimited));
         yield return (nameof(SilentAndUnreadConnectionsEnd), Elevated(SilentAndUnreadConnectionsEnd));
-        yield return (nameof(SlowRequestsAreCutShort), Elevated(SlowRequestsAreCutShort));
+        yield return (nameof(StuckFolderIsCancelled), Elevated(StuckFolderIsCancelled));
+        yield return (nameof(StuckLookupsAreLimited), Elevated(StuckLookupsAreLimited));
         yield return (nameof(IdentityOnlyClientsAreRefused), Elevated(IdentityOnlyClientsAreRefused));
         yield return (nameof(ManyClientsAtOnce), Elevated(ManyClientsAtOnce));
     }
@@ -329,10 +332,66 @@ internal static class PipeTests
         Check.True(ended);
     }
 
-    private static void SlowRequestsAreCutShort()
+    // The folder is held the way any user can hold one, so the open really waits in Windows.
+    private static void StuckFolderIsCancelled()
     {
-        using var f = new Fixture(new PipeServerOptions { RequestBudget = TimeSpan.FromTicks(-1) });
-        Check.Equal(FolderStatus.Busy, f.Ask(f.Folder("a", 1)).Folders[0].Status);
+        using var f = new Fixture(new PipeServerOptions { RequestBudget = TimeSpan.FromMilliseconds(300), MaxLookupsPerUser = 1 });
+        string a = f.Folder("a", 1);
+        string stuck = f.Folder("stuck", 2);
+        using (new HeldFolder(stuck))
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                Reply reply = f.Ask(a, stuck, a);
+                Check.True(reply.Folders.SequenceEqual([new(FolderStatus.Ready, 1), new(FolderStatus.Busy, 0), new(FolderStatus.Busy, 0)]));
+                Check.True(clock.Elapsed > TimeSpan.FromMilliseconds(250) && clock.Elapsed < TimeSpan.FromSeconds(3), clock.Elapsed.ToString());
+
+                // Only one lookup is allowed, so an answer means the stuck one has really ended.
+                Until(() => f.Ask(a).Folders[0] == new FolderAnswer(FolderStatus.Ready, 1));
+            }
+        }
+
+        Check.Equal(2L, f.Ask(stuck).Folders[0].Bytes);
+    }
+
+    // An open that cannot be cancelled, as a faulty driver could cause.
+    private static void StuckLookupsAreLimited()
+    {
+        using var release = new ManualResetEventSlim();
+        using var f = new Fixture(new PipeServerOptions
+        {
+            RequestBudget = TimeSpan.FromMilliseconds(200),
+            MaxLookupsPerUser = 2,
+            OpenFolder = path =>
+            {
+                if (path.EndsWith("stuck", StringComparison.Ordinal))
+                {
+                    release.Wait();
+                }
+
+                return Folders.Open(path);
+            },
+        });
+        string a = f.Folder("a", 1);
+        string stuck = f.Folder("stuck", 2);
+        Check.Equal(FolderStatus.Busy, f.Ask(stuck).Folders[0].Status);
+        Check.Equal(1L, f.Ask(a).Folders[0].Bytes); // One is left.
+        Check.Equal(FolderStatus.Busy, f.Ask(stuck).Folders[0].Status);
+        Check.Equal(FolderStatus.Busy, f.Ask(a).Folders[0].Status);
+        release.Set();
+        Until(() => f.Ask(a).Folders[0].Status == FolderStatus.Ready);
+        Check.Equal(2L, f.Ask(stuck).Folders[0].Bytes);
+    }
+
+    public static void Until(Func<bool> condition, int seconds = 20)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            Check.True(clock.Elapsed < TimeSpan.FromSeconds(seconds), "It did not happen in time.");
+            Thread.Sleep(50);
+        }
     }
 
     private static void IdentityOnlyClientsAreRefused()

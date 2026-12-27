@@ -23,6 +23,7 @@ internal static class TestRunner
         tests.AddRange(PipeTests.All());
         tests.AddRange(CliTests.All());
         tests.AddRange(SecondUserTests.All(withTestUser));
+        tests.AddRange(IndexerTests.All(withTestUser));
         tests.AddRange(ServiceProgramTests.All(withTestUser ? program : null));
 
         int passed = 0;

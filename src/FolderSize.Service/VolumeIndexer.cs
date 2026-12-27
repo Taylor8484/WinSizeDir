@@ -174,7 +174,16 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         Set(VolumeState.Building, null, null);
         if (rebuild || indexes.Current() is null)
         {
-            Reconciler.BuildAndPublish(root, indexes, options, cancellationToken: cancellationToken);
+            try
+            {
+                Reconciler.BuildAndPublish(root, indexes, options, cancellationToken: cancellationToken);
+            }
+            catch
+            {
+                indexes.CleanUp(); // Half an index must not go on filling the disk (V4).
+                throw;
+            }
+
             rebuild = false;
         }
 
