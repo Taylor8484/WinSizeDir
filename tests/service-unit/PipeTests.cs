@@ -404,9 +404,18 @@ internal static class PipeTests
 
     private static void ManyClientsAtOnce()
     {
-        using var f = new Fixture(new PipeServerOptions { MaxConnectionsPerUser = 40 });
+        // As many as one user may have must never see Busy, and then more with higher limits.
+        var defaults = new PipeServerOptions();
+        Check.Equal(defaults.MaxConnectionsPerUser, defaults.MaxLookupsPerUser);
+        ManyClients(defaults.MaxConnectionsPerUser, defaults);
+        ManyClients(20, new PipeServerOptions { MaxConnectionsPerUser = 40, MaxLookupsPerUser = 40 });
+    }
+
+    private static void ManyClients(int clients, PipeServerOptions limits)
+    {
+        using var f = new Fixture(limits);
         string[] folders = [.. Enumerable.Range(0, 20).Select(i => f.Folder("f" + i.ToString(CultureInfo.InvariantCulture), i + 1))];
-        Task.WaitAll([.. Enumerable.Range(0, 20).Select(i => Task.Run(async () =>
+        Task.WaitAll([.. Enumerable.Range(0, clients).Select(i => Task.Run(async () =>
         {
             FolderSizeClient client = f.Connect();
             await using (client.ConfigureAwait(false))
