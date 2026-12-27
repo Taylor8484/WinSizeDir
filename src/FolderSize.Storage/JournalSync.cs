@@ -154,6 +154,11 @@ public sealed class JournalMonitor : IDisposable
     public void Run(CancellationToken cancellationToken)
     {
         CheckJournal();
+
+        // Set before the callback is registered: a cancel that arrives first must still find
+        // the loop marked as running, or its cancel attempts stop at once and the blocked read
+        // is never interrupted.
+        _running = true;
         using CancellationTokenRegistration registration = cancellationToken.Register(() =>
         {
             // Repeat until the reader has left the read: one cancel can arrive just before the
@@ -167,7 +172,6 @@ public sealed class JournalMonitor : IDisposable
                 }
             });
         });
-        _running = true;
         try
         {
             while (!cancellationToken.IsCancellationRequested)

@@ -119,9 +119,6 @@ public static class FileLayoutParser
     /// <summary>The only <c>FILE_LAYOUT_ENTRY</c> version this parser accepts.</summary>
     public const uint FileEntryVersion = 1;
 
-    /// <summary>Upper bound on names or streams per file, so a cyclic chain cannot loop forever.</summary>
-    public const int MaxChainLength = 4096;
-
     private const int MaxNameBytes = 255 * 2;
 
     /// <summary>Parses <paramref name="bytesReturned"/> bytes of output.</summary>
@@ -211,8 +208,10 @@ public static class FileLayoutParser
             return null;
         }
 
+        // No count limit: every step moves forward by at least one entry and must stay inside
+        // the returned bytes, so a chain cannot loop and its length is bounded by the buffer.
         long position = (long)fileOffset + firstName;
-        for (int n = 0; n < MaxChainLength; n++)
+        while (true)
         {
             if (!Fits(data, position, NameEntrySize))
             {
@@ -249,8 +248,6 @@ public static class FileLayoutParser
 
             position += next;
         }
-
-        return "name chain longer than the limit";
     }
 
     private static string? WalkStreams(ReadOnlySpan<byte> data, int fileOffset, uint firstStream, IFileLayoutVisitor? visitor)
@@ -260,8 +257,10 @@ public static class FileLayoutParser
             return null;
         }
 
+        // No count limit, for the same reason as names. A file can legitimately carry thousands
+        // of named streams, and one such file must not make the whole buffer count as malformed.
         long position = (long)fileOffset + firstStream;
-        for (int n = 0; n < MaxChainLength; n++)
+        while (true)
         {
             if (!Fits(data, position, StreamEntrySize))
             {
@@ -307,7 +306,5 @@ public static class FileLayoutParser
 
             position += next;
         }
-
-        return "stream chain longer than the limit";
     }
 }

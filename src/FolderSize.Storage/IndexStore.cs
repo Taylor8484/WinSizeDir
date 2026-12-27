@@ -230,12 +230,13 @@ public sealed class IndexStore : IDisposable
     {
         ArgumentNullException.ThrowIfNull(states);
         failures ??= [];
-        if (states.Select(s => s.Reference).Distinct().Count() != states.Count)
+        var stateReferences = new HashSet<ulong>(states.Select(s => s.Reference));
+        if (stateReferences.Count != states.Count)
         {
             throw new ArgumentException("More than one state for the same reference.", nameof(states));
         }
 
-        if (failures.Any(f => states.Any(s => s.Reference == f.Reference)))
+        if (failures.Any(f => stateReferences.Contains(f.Reference)))
         {
             throw new ArgumentException("An identity cannot both have a state and have failed in one batch.", nameof(failures));
         }
@@ -264,33 +265,49 @@ public sealed class IndexStore : IDisposable
         // A directory has exactly one name. A re-query that reports another number caught the
         // directory mid-change; it is retried like a failed re-query, never applied.
         var deferred = new List<PendingFailure>();
-        foreach (CurrentState s in presentDirectories.Where(s => s.Links.Count != 1).ToList())
+        foreach (CurrentState s in presentDirectories.Where(s => s.Links.Count != 1))
         {
             deferred.Add(new PendingFailure(s.Reference, s.Links.Count > 0 ? s.Links[0].Parent : Root, $"the re-query reported {s.Links.Count} names for a directory", DateTime.UtcNow));
-            presentDirectories.Remove(s);
         }
 
+        presentDirectories.RemoveAll(s => s.Links.Count != 1);
+
+        // `waiting` holds the references still to apply, so "is the parent also in this batch
+        // and not applied yet" is one lookup, not a scan of the list for every directory.
+        var waiting = new HashSet<ulong>(presentDirectories.Select(s => s.Reference));
         while (presentDirectories.Count > 0)
         {
-            int before = presentDirectories.Count;
-            presentDirectories.RemoveAll(s =>
-                (run.IsDirectory(s.Links[0].Parent) || !presentDirectories.Any(o => o.Reference == s.Links[0].Parent))
-                && run.ApplyDirectory(s, stored[s.Reference]));
-            if (presentDirectories.Count == before)
+            List<CurrentState> remaining = [];
+            foreach (CurrentState s in presentDirectories)
             {
-                if (presentDirectories.All(s => presentDirectories.Any(o => o.Reference == s.Links[0].Parent)))
+                ulong parent = s.Links[0].Parent;
+                if ((run.IsDirectory(parent) || !waiting.Contains(parent)) && run.ApplyDirectory(s, stored[s.Reference]))
+                {
+                    waiting.Remove(s.Reference);
+                }
+                else
+                {
+                    remaining.Add(s);
+                }
+            }
+
+            if (remaining.Count == presentDirectories.Count)
+            {
+                if (remaining.All(s => waiting.Contains(s.Links[0].Parent)))
                 {
                     throw new InvalidDataException("The directories in this batch form a cycle.");
                 }
 
                 // What is left waits on directories outside this batch: it becomes pending.
-                foreach (CurrentState s in presentDirectories)
+                foreach (CurrentState s in remaining)
                 {
                     deferred.Add(new PendingFailure(s.Reference, s.Links[0].Parent, "the move waits for an unresolved directory above it", DateTime.UtcNow));
                 }
 
                 break;
             }
+
+            presentDirectories = remaining;
         }
 
         foreach (CurrentState s in others)

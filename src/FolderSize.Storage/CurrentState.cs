@@ -61,12 +61,15 @@ public sealed record CurrentState(
             states.Add(collector.States.TryGetValue(reference, out CurrentState? s) ? s : Deleted(reference));
         }
 
-        TotalDuplicateNames += collector.DuplicateNames;
+        Interlocked.Add(ref _totalDuplicateNames, collector.DuplicateNames);
         return states;
     }
 
     /// <summary>How many times, in this process, a re-query reported the same name of a file twice.</summary>
-    public static long TotalDuplicateNames { get; private set; }
+    public static long TotalDuplicateNames => Interlocked.Read(ref _totalDuplicateNames);
+
+    // Re-queries for different volumes run on different threads.
+    private static long _totalDuplicateNames;
 
     private sealed class Collector : IIndexSink
     {
