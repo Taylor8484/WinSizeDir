@@ -70,6 +70,25 @@ jobs:
       - name: Install, check and remove the service with the VM script
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+
+          # The runner's processes have the backup privilege switched on, so they can list any
+          # folder. An administrator's window does not; switch it off to test what people get.
+          whoami.exe /priv | Select-String SeBackupPrivilege
+          Add-Type -Namespace Native -Name Token -MemberDefinition @'
+          [StructLayout(LayoutKind.Sequential, Pack = 4)] public struct One { public int Count; public long Id; public int Attributes; }
+          [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+          [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+          [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValueW(string system, string name, out long id);
+          [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool all, ref One state, int size, IntPtr before, IntPtr needed);
+          public static void Disable(string name) {
+            IntPtr token; var one = new One { Count = 1 };
+            if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token) || !LookupPrivilegeValueW(null, name, out one.Id)
+              || !AdjustTokenPrivileges(token, false, ref one, 0, IntPtr.Zero, IntPtr.Zero)) throw new System.ComponentModel.Win32Exception();
+          }
+          '@
+          [Native.Token]::Disable('SeBackupPrivilege')
+          whoami.exe /priv | Select-String SeBackupPrivilege
+
           $fixture = 'tests/indexing-harness/fixture.ps1'
           $script = 'tests/service-vm/service-vm.ps1'
           foreach ($command in 'create', 'populate', 'journal-create') { pwsh -NoProfile -File $fixture $command }
