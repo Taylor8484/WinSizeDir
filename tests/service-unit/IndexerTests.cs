@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FolderSize.Indexing;
 using FolderSize.Ipc;
 using FolderSize.Tests.Shared;
 using Microsoft.Win32.SafeHandles;
@@ -70,21 +71,33 @@ internal static class IndexerTests
             File.Delete(filler);
             PipeTests.Until(() => indexer.Find(id) == new FolderAnswer(FolderStatus.Ready, Files));
 
-            string[] before = Directory.GetFiles(index, "*.db");
-            errors.Clear();
-            Fill(filler, leave: 0);
-            CreateFiles(folder, "second", Files);
-            PipeTests.Until(() => !errors.IsEmpty);
-            Check.True(errors.All(IsFull), string.Join("; ", errors.Select(e => e.Message)));
-            for (int i = 0; i < 20; i++)
+            // Few enough changes for the small journal of this drive: the index is continued. Then
+            // more than it holds while nothing can be saved: only then may the index be rebuilt.
+            int total = Files;
+            foreach ((string name, int count) in new[] { ("some", 500), ("many", Files) })
             {
-                Check.Equal(0L, indexer.Find(id).Bytes); // Not the old size.
-                Thread.Sleep(50);
-            }
+                string[] before = Directory.GetFiles(index, "*.db");
+                errors.Clear();
+                Fill(filler, leave: 0);
+                CreateFiles(folder, name, count);
+                total += count;
+                PipeTests.Until(() => errors.Any(IsFull));
+                for (int i = 0; i < 20; i++)
+                {
+                    Check.Equal(0L, indexer.Find(id).Bytes); // Not the old size.
+                    Thread.Sleep(50);
+                }
 
-            File.Delete(filler);
-            PipeTests.Until(() => indexer.Find(id) == new FolderAnswer(FolderStatus.Ready, 2 * Files), seconds: 40);
-            Check.True(before.SequenceEqual(Directory.GetFiles(index, "*.db"))); // Continued, not rebuilt.
+                File.Delete(filler);
+                PipeTests.Until(() => indexer.Find(id) == new FolderAnswer(FolderStatus.Ready, total), seconds: 40);
+                bool rebuilt = !before.SequenceEqual(Directory.GetFiles(index, "*.db"));
+                bool lost = errors.Any(e => e is JournalException { Problem: JournalProblem.EntriesDeleted });
+                string seen = string.Join("; ", errors.Select(e => $"{e.GetType().Name} {(e is JournalException j ? j.Problem : e.Message)}").Distinct());
+                Console.WriteLine($"    note: {name}: rebuilt {rebuilt}; errors: {seen}");
+                Check.True(errors.All(e => IsFull(e) || e is JournalException { Problem: JournalProblem.EntriesDeleted }), seen);
+                Check.Equal(lost, rebuilt);
+                Check.True(!rebuilt || name == "many");
+            }
         }
         finally
         {
