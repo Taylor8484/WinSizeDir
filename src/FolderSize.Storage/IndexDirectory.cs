@@ -52,11 +52,12 @@ public sealed partial class IndexDirectory
     /// </summary>
     /// <param name="directory">A full path on a local drive; its parent must exist.</param>
     /// <param name="volumeKey">A file-name-safe key for the volume (letters, digits, '-').</param>
+    /// <param name="service">The SID of the service that may use it too, or null (see <see cref="ProtectedDirectory"/>).</param>
     /// <returns>The index directory.</returns>
     /// <exception cref="System.Security.SecurityException">The directory is not safe to use.</exception>
-    public static IndexDirectory OpenProtected(string directory, string volumeKey)
+    public static IndexDirectory OpenProtected(string directory, string volumeKey, System.Security.Principal.SecurityIdentifier? service = null)
     {
-        ProtectedDirectory.CreateOrVerify(directory);
+        ProtectedDirectory.CreateOrVerify(directory, service);
         return new IndexDirectory(directory, volumeKey);
     }
 

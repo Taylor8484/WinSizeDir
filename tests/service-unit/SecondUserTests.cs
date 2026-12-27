@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Threading;
+using FolderSize.Ipc;
+using FolderSize.Storage;
+using FolderSize.Tests.Shared;
+using Microsoft.Win32.SafeHandles;
+
+namespace FolderSize.Service.Tests;
+
+/// <summary>
+/// The rules between users (ADR-008), with a real ordinary account that exists only while these
+/// run, and with altered copies of this process's own token.
+/// </summary>
+internal static partial class SecondUserTests
+{
+    private const string UserName = "foldersize-test";
+    private const int Interactive = 2;
+    private const int Network = 3;
+
+    private static string? _password;
+
+    public static IEnumerable<(string, Action)> All(bool withTestUser)
+    {
+        yield return (nameof(UnelevatedAdministratorIsRecognised), PipeTests.Elevated(UnelevatedAdministratorIsRecognised));
+        yield return (nameof(LowIntegrityIsSandboxed), PipeTests.Elevated(LowIntegrityIsSandboxed));
+        yield return (nameof(SettingDecidesForOrdinaryUser), WithUser(withTestUser, SettingDecidesForOrdinaryUser));
+        yield return (nameof(FolderCheckUsesCallersRights), WithUser(withTestUser, FolderCheckUsesCallersRights));
+        yield return (nameof(OrdinaryUserCannotJoinAsServer), WithUser(withTestUser, OrdinaryUserCannotJoinAsServer));
+        yield return (nameof(NetworkSignInIsKeptOut), WithUser(withTestUser, NetworkSignInIsKeptOut));
+        yield return (nameof(ProtectedDirectoryIsClosedToOrdinaryUser), WithUser(withTestUser, ProtectedDirectoryIsClosedToOrdinaryUser));
+    }
+
+    private static Action WithUser(bool allowed, Action body) => PipeTests.Elevated(() =>
+    {
+        if (!allowed)
+        {
+            Console.WriteLine("    note: NOT CHECKED, creates a local account; use --with-test-user on a throwaway machine");
+            return;
+        }
+
+        _password = "Aa1!" + RandomNumberGenerator.GetHexString(24);
+        Net("user", UserName, _password, "/add");
+        try
+        {
+            body();
+        }
+        finally
+        {
+            Net("user", UserName, "/delete");
+        }
+    });
+
+    private static void Net(params string[] arguments)
+    {
+        // Answers the question net asks about passwords longer than 14 characters.
+        var start = new ProcessStartInfo("net.exe", arguments) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        using Process process = Process.Start(start)!;
+        process.StandardInput.WriteLine("Y");
+        process.StandardInput.Close();
+        string error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Check.True(process.ExitCode == 0, error);
+    }
+
+    private static T As<T>(int logonType, Func<T> body)
+    {
+        if (!LogonUser(UserName, ".", _password!, logonType, 0, out SafeAccessTokenHandle token))
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
+
+        using (token)
+        {
+            return WindowsIdentity.RunImpersonated(token, body);
+        }
+    }
+
+    private static SecurityIdentifier UserSid() => As(Interactive, () =>
+    {
+        using var me = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+        return me.User!;
+    });
+
+    private static void SettingDecidesForOrdinaryUser()
+    {
+        using var f = new Fixture();
+        string a = f.Folder("a", 9);
+        Caller caller = As(Interactive, Caller.OfCurrentThread);
+        Check.True(caller is { IsAdministrator: false, IsInteractive: true, IsSandboxed: false });
+
+        Check.Equal(ReplyStatus.NotPermitted, As(Interactive, () => f.Ask(a)).Status);
+        FolderSizeClient open = As(Interactive, f.Connect);
+        f.ShowToEveryone = true;
+        Check.Equal(9L, As(Interactive, () => f.Ask(a)).Folders[0].Bytes);
+        Check.Equal(9L, Fixture.Wait(open.GetFolderSizesAsync([a], CancellationToken.None)).Folders[0].Bytes);
+        f.ShowToEveryone = false; // Takes effect on a connection already open.
+        Check.Equal(ReplyStatus.NotPermitted, Fixture.Wait(open.GetFolderSizesAsync([a], CancellationToken.None)).Status);
+        open.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    private static void FolderCheckUsesCallersRights()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        string open = f.Folder("open", 1);
+        string secret = f.Folder("secret", 2);
+        string inside = f.Folder(@"secret\inside", 3);
+        var user = new DirectoryInfo(secret);
+        DirectorySecurity before = user.GetAccessControl();
+        FolderSizeClient client = As(Interactive, f.Connect);
+        Reply Ask() => Fixture.Wait(client.GetFolderSizesAsync([open, secret, inside, Path.Combine(f.Root, "missing")], CancellationToken.None));
+        Check.Equal(2L, Ask().Folders[1].Bytes);
+
+        var closed = new DirectorySecurity();
+        closed.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        closed.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        user.SetAccessControl(closed);
+
+        Reply denied = Ask(); // On the same connection.
+        Check.Equal(1L, denied.Folders[0].Bytes);
+        Check.Equal(FolderStatus.NotAvailable, denied.Folders[1].Status);
+        Check.Equal(denied.Folders[3], denied.Folders[1]); // The same as a folder that does not exist.
+        Check.Equal(denied.Folders[3], denied.Folders[2]);
+        Check.Equal(2L, f.Ask(secret).Folders[0].Bytes); // This process may still list it.
+
+        user.SetAccessControl(before);
+        client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    private static void OrdinaryUserCannotJoinAsServer()
+    {
+        using var f = new Fixture();
+        Check.Throws<UnauthorizedAccessException>(() => As(Interactive, () =>
+        {
+            using var pipe = new NamedPipeServerStream(f.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances);
+            return 0;
+        }));
+    }
+
+    private static void NetworkSignInIsKeptOut()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        try
+        {
+            _ = As(Network, f.Connect);
+        }
+        catch (Win32Exception e)
+        {
+            Check.Equal(5, e.NativeErrorCode); // Access denied, by the pipe itself.
+            return;
+        }
+
+        throw new CheckFailedException("A network sign-in reached the pipe.");
+    }
+
+    private static void ProtectedDirectoryIsClosedToOrdinaryUser()
+    {
+        string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "foldersize-test-" + Guid.NewGuid().ToString("N"));
+        string planted = path + "-planted";
+        ProtectedDirectory.CreateOrVerify(path);
+        try
+        {
+            File.WriteAllText(Path.Combine(path, "vol.current"), "1");
+            Check.Throws<UnauthorizedAccessException>(() => As(Interactive, () => Directory.GetFileSystemEntries(path)));
+            Check.Throws<UnauthorizedAccessException>(() => As(Interactive, () => File.ReadAllText(Path.Combine(path, "vol.current"))));
+            Check.Throws<UnauthorizedAccessException>(() => As(Interactive, () =>
+            {
+                Directory.Move(path, path + "-moved");
+                return 0;
+            }));
+
+            // The folder a user could prepare before the service first runs.
+            _ = As(Interactive, () => Directory.CreateDirectory(planted));
+            Check.Throws<System.Security.SecurityException>(() => ProtectedDirectory.CreateOrVerify(planted));
+        }
+        finally
+        {
+            Directory.Delete(path, recursive: true);
+            if (Directory.Exists(planted))
+            {
+                Directory.Delete(planted, recursive: true);
+            }
+        }
+    }
+
+    private static void UnelevatedAdministratorIsRecognised()
+    {
+        // What sign-in gives an administrator's ordinary programs: the group only for denying.
+        using SafeAccessTokenHandle mine = Mine();
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        byte[] sid = new byte[administrators.BinaryLength];
+        administrators.GetBinaryForm(sid, 0);
+        using SafeAccessTokenHandle filtered = Filter(mine, sid);
+        WindowsIdentity.RunImpersonated(filtered, () =>
+        {
+            using var me = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+            Check.True(!new WindowsPrincipal(me).IsInRole(administrators)); // Not one for changing anything.
+            Caller caller = Caller.OfCurrentThread();
+            Check.True(caller.IsAdministrator && caller.MaySeeTotals(showToEveryone: false));
+        });
+    }
+
+    private static void LowIntegrityIsSandboxed()
+    {
+        using SafeAccessTokenHandle mine = Mine();
+        using SafeAccessTokenHandle low = Filter(mine, null);
+        LowerIntegrity(low);
+        using var f = new Fixture { ShowToEveryone = true };
+        WindowsIdentity.RunImpersonated(low, () =>
+        {
+            Caller caller = Caller.OfCurrentThread();
+            Check.True(caller.IsSandboxed && !caller.MaySeeTotals(showToEveryone: true));
+            Check.Throws<Win32Exception>(() => f.Connect());
+        });
+    }
+
+    private static SafeAccessTokenHandle Mine()
+    {
+        const uint duplicateQueryAssignAdjust = 0x0002 | 0x0008 | 0x0001 | 0x0080;
+        return OpenProcessToken(Process.GetCurrentProcess().SafeHandle, duplicateQueryAssignAdjust, out SafeAccessTokenHandle token)
+            ? token
+            : throw new Win32Exception(Marshal.GetLastPInvokeError());
+    }
+
+    // A copy of the token, with one group kept only for denying if a SID is given.
+    private static unsafe SafeAccessTokenHandle Filter(SafeAccessTokenHandle token, byte[]? denyOnly)
+    {
+        fixed (byte* sid = denyOnly)
+        {
+            var disabled = new ServiceNative.SidAndAttributes { Sid = (IntPtr)sid };
+            return CreateRestrictedToken(token, 0, denyOnly is null ? 0u : 1u, &disabled, 0, null, 0, null, out SafeAccessTokenHandle filtered)
+                ? filtered
+                : throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
+    }
+
+    private static unsafe void LowerIntegrity(SafeAccessTokenHandle token)
+    {
+        var label = new SecurityIdentifier("S-1-16-4096");
+        byte[] bytes = new byte[label.BinaryLength];
+        label.GetBinaryForm(bytes, 0);
+        fixed (byte* sid = bytes)
+        {
+            var information = new ServiceNative.SidAndAttributes { Sid = (IntPtr)sid, Attributes = 0x20 /* SE_GROUP_INTEGRITY */ };
+            if (!SetTokenInformation(token, ServiceNative.TokenIntegrityLevel, &information, (uint)(sizeof(ServiceNative.SidAndAttributes) + bytes.Length)))
+            {
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            }
+        }
+    }
+
+    [LibraryImport("advapi32.dll", EntryPoint = "LogonUserW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool LogonUser(string user, string domain, string password, int logonType, int provider, out SafeAccessTokenHandle token);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool CreateRestrictedToken(
+        SafeAccessTokenHandle token, uint flags, uint disableCount, ServiceNative.SidAndAttributes* disable, uint deletePrivilegeCount, void* deletePrivileges,
+        uint restrictCount, void* restrict, out SafeAccessTokenHandle restricted);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool SetTokenInformation(SafeAccessTokenHandle token, int informationClass, void* information, uint length);
+}

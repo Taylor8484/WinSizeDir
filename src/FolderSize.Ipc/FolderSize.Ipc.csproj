@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The pipe protocol and its client (ADR-007). Used by the service and by unprivileged programs. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>FolderSize.Ipc</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+</Project>

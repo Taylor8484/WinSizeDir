@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The service's request side: the pipe, who may ask, and how a folder is opened (ADR-007,
+    ADR-008, docs/security/threat-model.md). A library for now: there is no service program,
+    and nothing here is connected to a real index.
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>FolderSize.Service</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FolderSize.Service.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FolderSize.Indexing\FolderSize.Indexing.csproj" />
+    <ProjectReference Include="..\FolderSize.Ipc\FolderSize.Ipc.csproj" />
+  </ItemGroup>
+
+</Project>

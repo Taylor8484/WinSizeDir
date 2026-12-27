@@ -52,3 +52,7 @@ jobs:
 
       - name: Storage tests
         run: dotnet run --project tests/storage-unit -c Debug --no-build
+
+      # The runner is discarded afterwards, so these may create a local account.
+      - name: Service tests
+        run: dotnet run --project tests/service-unit -c Debug --no-build -- --with-test-user

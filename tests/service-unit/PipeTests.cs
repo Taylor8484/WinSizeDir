@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Security;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using FolderSize.Ipc;
+using FolderSize.Tests.Shared;
+using Microsoft.Win32.SafeHandles;
+
+namespace FolderSize.Service.Tests;
+
+/// <summary>Made-up totals, registered per folder.</summary>
+internal sealed class FakeTotals : IFolderTotals
+{
+    private readonly ConcurrentDictionary<FolderIdentity, FolderAnswer> _folders = new();
+
+    public void Add(string path, long bytes)
+    {
+        using SafeFileHandle handle = Folders.Open(Folders.Accept(path)!)!;
+        _folders[Folders.Identify(handle)!.Value] = new FolderAnswer(FolderStatus.Ready, bytes);
+    }
+
+    public FolderAnswer Find(FolderIdentity folder) => _folders.GetValueOrDefault(folder, new FolderAnswer(FolderStatus.NotAvailable, 0));
+}
+
+/// <summary>A running server with a random pipe name and a directory to ask about.</summary>
+internal sealed class Fixture : IDisposable
+{
+    private readonly CancellationTokenSource _stop = new();
+    private readonly PipeServer _server;
+    private readonly Task _run;
+
+    public Fixture(PipeServerOptions? limits = null)
+    {
+        Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "foldersize-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Root);
+        limits ??= new PipeServerOptions();
+        _server = new PipeServer(Totals, () => ShowToEveryone, new PipeServerOptions
+        {
+            PipeName = PipeName,
+            MaxConnections = limits.MaxConnections,
+            MaxConnectionsPerUser = limits.MaxConnectionsPerUser,
+            MessageTimeout = limits.MessageTimeout,
+            IdleTimeout = limits.IdleTimeout,
+            RequestBudget = limits.RequestBudget,
+        });
+        _server.ConnectionFailed += (_, e) => Errors.Enqueue(e);
+        _run = _server.RunAsync(_stop.Token);
+    }
+
+    public string PipeName { get; } = "foldersize-test-" + Guid.NewGuid().ToString("N");
+
+    public string Root { get; }
+
+    public FakeTotals Totals { get; } = new();
+
+    public ConcurrentQueue<Exception> Errors { get; } = new();
+
+    public bool ShowToEveryone { get; set; }
+
+    public static T Wait<T>(Task<T> task) => task.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+
+    public FolderSizeClient Connect() => FolderSizeClient.Connect(TimeSpan.FromSeconds(5), PipeName);
+
+    public Reply Ask(params string[] folders)
+    {
+        FolderSizeClient client = Connect();
+        try
+        {
+            return Wait(client.GetFolderSizesAsync(folders, CancellationToken.None));
+        }
+        finally
+        {
+            client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    public string Folder(string name, long bytes)
+    {
+        string path = Path.Combine(Root, name);
+        Directory.CreateDirectory(path);
+        Totals.Add(path, bytes);
+        return path;
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _run.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+        _server.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        _stop.Dispose();
+        Directory.Delete(Root, recursive: true);
+        Check.True(Errors.IsEmpty, string.Join("; ", Errors.Select(e => e.ToString())));
+    }
+}
+
+/// <summary>The server and client over a real pipe, as one elevated user.</summary>
+internal static class PipeTests
+{
+    public static IEnumerable<(string, Action)> All()
+    {
+        yield return (nameof(AnswersInOrder), Elevated(AnswersInOrder));
+        yield return (nameof(AllReasonsForNoAnswerLookTheSame), Elevated(AllReasonsForNoAnswerLookTheSame));
+        yield return (nameof(TakenNameIsReported), Elevated(TakenNameIsReported));
+        yield return (nameof(NameIsNeverFreeWhileRunning), Elevated(NameIsNeverFreeWhileRunning));
+        yield return (nameof(ClientSendsNothingToAnotherOwner), Elevated(ClientSendsNothingToAnotherOwner));
+        yield return (nameof(BadMessagesGetOneReplyAndClose), Elevated(BadMessagesGetOneReplyAndClose));
+        yield return (nameof(ConnectionsPerUserAreLimited), Elevated(ConnectionsPerUserAreLimited));
+        yield return (nameof(SilentAndUnreadConnectionsEnd), Elevated(SilentAndUnreadConnectionsEnd));
+        yield return (nameof(SlowRequestsAreCutShort), Elevated(SlowRequestsAreCutShort));
+        yield return (nameof(IdentityOnlyClientsAreRefused), Elevated(IdentityOnlyClientsAreRefused));
+        yield return (nameof(ManyClientsAtOnce), Elevated(ManyClientsAtOnce));
+    }
+
+    public static Action Elevated(Action body) => () =>
+    {
+        if (!OperatingSystem.IsWindows() || !Environment.IsPrivilegedProcess)
+        {
+            Console.WriteLine("    note: NOT CHECKED, needs an elevated process on Windows");
+            return;
+        }
+
+        body();
+    };
+
+    // A client that checks nothing, for sending what the real one never would.
+    private static NamedPipeClientStream Raw(Fixture f, TokenImpersonationLevel level = TokenImpersonationLevel.Impersonation)
+    {
+        var pipe = new NamedPipeClientStream(".", f.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous, level);
+        pipe.Connect(5000);
+        return pipe;
+    }
+
+    private static bool IsClosed(PipeStream pipe)
+    {
+        try
+        {
+            return Fixture.Wait(pipe.ReadAsync(new byte[1]).AsTask()) == 0;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+    }
+
+    private static void AnswersInOrder()
+    {
+        using var f = new Fixture();
+        string a = f.Folder("a", 100);
+        string b = f.Folder("b", 5_000_000_000);
+        Reply reply = f.Ask(b, a, a + "\\", a.ToUpperInvariant());
+        Check.Equal(ReplyStatus.Ok, reply.Status);
+        Check.True(reply.Folders.Select(x => x.Bytes).SequenceEqual([5_000_000_000L, 100, 100, 100]));
+        Check.True(reply.Folders.All(x => x.Status == FolderStatus.Ready));
+    }
+
+    private static void AllReasonsForNoAnswerLookTheSame()
+    {
+        using var f = new Fixture();
+        string target = f.Folder("target", 7);
+        string file = Path.Combine(f.Root, "file");
+        File.WriteAllText(file, "x");
+        string link = Path.Combine(f.Root, "link");
+        Directory.CreateSymbolicLink(link, target);
+        string unindexed = Path.Combine(f.Root, "unindexed");
+        Directory.CreateDirectory(unindexed);
+        Reply reply = f.Ask(Path.Combine(f.Root, "missing"), file, link, unindexed, @"\\localhost\c$", @"\\.\C:\", target + ":s", target);
+        Check.True(reply.Folders.Take(7).All(x => x == new FolderAnswer(FolderStatus.NotAvailable, 0)));
+        Check.Equal(7L, reply.Folders[7].Bytes);
+    }
+
+    private static void TakenNameIsReported()
+    {
+        string name = "foldersize-test-" + Guid.NewGuid().ToString("N");
+        using var squatter = new NamedPipeServerStream(name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances);
+        Check.Throws<UnauthorizedAccessException>(() => _ = new PipeServer(new FakeTotals(), () => false, new PipeServerOptions { PipeName = name }));
+    }
+
+    private static void NameIsNeverFreeWhileRunning()
+    {
+        using var f = new Fixture();
+        string a = f.Folder("a", 1);
+        using var stop = new CancellationTokenSource();
+        int taken = 0;
+        var thief = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    using var pipe = new NamedPipeServerStream(f.PipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.FirstPipeInstance);
+                    taken++;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+                catch (IOException)
+                {
+                }
+            }
+        });
+        for (int i = 0; i < 200; i++)
+        {
+            Check.Equal(1L, f.Ask(a).Folders[0].Bytes);
+        }
+
+        stop.Cancel();
+        thief.Wait();
+        Check.Equal(0, taken);
+    }
+
+    private static void ClientSendsNothingToAnotherOwner()
+    {
+        // What an ordinary user could create: a pipe that they own.
+        string name = "foldersize-test-" + Guid.NewGuid().ToString("N");
+        using var me = WindowsIdentity.GetCurrent();
+        if (me.IsSystem)
+        {
+            Console.WriteLine("    note: NOT CHECKED, running as SYSTEM");
+            return;
+        }
+
+        var security = new PipeSecurity();
+        security.SetOwner(me.User!);
+        security.AddAccessRule(new PipeAccessRule(me.User!, PipeAccessRights.FullControl, AccessControlType.Allow));
+        using NamedPipeServerStream fake = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
+        Task accept = fake.WaitForConnectionAsync();
+        Check.Throws<SecurityException>(() => FolderSizeClient.Connect(TimeSpan.FromSeconds(5), name));
+        accept.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        Check.True(IsClosed(fake)); // Closed without a byte.
+    }
+
+    private static void BadMessagesGetOneReplyAndClose()
+    {
+        using var f = new Fixture();
+        foreach ((int offset, byte value, ReplyStatus expected) in new[] { (4, (byte)9, ReplyStatus.WrongVersion), (6, (byte)9, ReplyStatus.BadRequest), (12, (byte)2, ReplyStatus.BadRequest) })
+        {
+            using NamedPipeClientStream pipe = Raw(f);
+            byte[] message = Protocol.EncodeRequest(42, [@"C:\"]);
+            message[offset] = value;
+            pipe.Write(message);
+            Reply reply = Protocol.DecodeReply(Fixture.Wait(Protocol.ReadMessageAsync(pipe, CancellationToken.None)));
+            Check.Equal(expected, reply.Status);
+            Check.Equal(42u, reply.Id);
+            Check.True(IsClosed(pipe));
+        }
+
+        using NamedPipeClientStream huge = Raw(f);
+        huge.Write([0xFF, 0xFF, 0xFF, 0x7F]);
+        Check.True(IsClosed(huge));
+        Check.Equal(ReplyStatus.Ok, f.Ask(@"C:\").Status); // Still serving.
+    }
+
+    private static void ConnectionsPerUserAreLimited()
+    {
+        using var f = new Fixture(new PipeServerOptions { MaxConnectionsPerUser = 3 });
+        string a = f.Folder("a", 1);
+        NamedPipeClientStream[] held = [Raw(f), Raw(f), Raw(f)];
+        using (NamedPipeClientStream extra = Raw(f))
+        {
+            Check.True(IsClosed(extra));
+        }
+
+        foreach (NamedPipeClientStream pipe in held)
+        {
+            pipe.Dispose();
+        }
+
+        // Released once the server has noticed.
+        for (int i = 0; ; i++)
+        {
+            try
+            {
+                Check.Equal(1L, f.Ask(a).Folders[0].Bytes);
+                break;
+            }
+            catch (IOException) when (i < 50)
+            {
+                Thread.Sleep(100);
+            }
+        }
+    }
+
+    private static void SilentAndUnreadConnectionsEnd()
+    {
+        using var f = new Fixture(new PipeServerOptions { MessageTimeout = TimeSpan.FromMilliseconds(500), IdleTimeout = TimeSpan.FromMilliseconds(500) });
+        string a = f.Folder("a", 1);
+        using NamedPipeClientStream silent = Raw(f);
+        Check.True(IsClosed(silent));
+
+        using NamedPipeClientStream half = Raw(f);
+        half.Write(Protocol.EncodeRequest(1, [a]).AsSpan(0, 9));
+        Check.True(IsClosed(half));
+
+        // Never reads: the replies fill the pipe, and the server gives up instead of waiting.
+        using NamedPipeClientStream unread = Raw(f);
+        byte[] request = Protocol.EncodeRequest(1, [.. Enumerable.Repeat(a, Protocol.MaxFolders)]);
+        bool ended = false;
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            for (int i = 0; i < 1000; i++)
+            {
+                unread.WriteAsync(request, limit.Token).AsTask().GetAwaiter().GetResult();
+            }
+        }
+        catch (IOException)
+        {
+            ended = true;
+        }
+
+        Check.True(ended);
+    }
+
+    private static void SlowRequestsAreCutShort()
+    {
+        using var f = new Fixture(new PipeServerOptions { RequestBudget = TimeSpan.FromTicks(-1) });
+        Check.Equal(FolderStatus.Busy, f.Ask(f.Folder("a", 1)).Folders[0].Status);
+    }
+
+    private static void IdentityOnlyClientsAreRefused()
+    {
+        using var f = new Fixture();
+        using NamedPipeClientStream pipe = Raw(f, TokenImpersonationLevel.Identification);
+        pipe.Write(Protocol.EncodeRequest(1, [f.Folder("a", 1)]));
+        Check.Equal(ReplyStatus.NotPermitted, Protocol.DecodeReply(Fixture.Wait(Protocol.ReadMessageAsync(pipe, CancellationToken.None))).Status);
+    }
+
+    private static void ManyClientsAtOnce()
+    {
+        using var f = new Fixture(new PipeServerOptions { MaxConnectionsPerUser = 40 });
+        string[] folders = [.. Enumerable.Range(0, 20).Select(i => f.Folder("f" + i.ToString(CultureInfo.InvariantCulture), i + 1))];
+        Task.WaitAll([.. Enumerable.Range(0, 20).Select(i => Task.Run(async () =>
+        {
+            FolderSizeClient client = f.Connect();
+            await using (client.ConfigureAwait(false))
+            {
+                for (int n = 0; n < 50; n++)
+                {
+                    Reply reply = await client.GetFolderSizesAsync([folders[i], folders[(i + n) % 20]], CancellationToken.None).ConfigureAwait(false);
+                    Check.Equal(i + 1L, reply.Folders[0].Bytes);
+                    Check.Equal(((i + n) % 20) + 1L, reply.Folders[1].Bytes);
+                }
+            }
+        }))], TimeSpan.FromSeconds(60));
+    }
+}
