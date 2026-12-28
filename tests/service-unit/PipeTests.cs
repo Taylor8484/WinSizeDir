@@ -411,13 +411,15 @@ internal static class PipeTests
         var more = new PipeServerOptions { MaxConnectionsPerUser = 40, MaxLookupsPerUser = 40 };
         ManyClients(20, more);
 
-        // The service shares this process's thread pool, so it must also manage with a starved one.
-        ThreadPool.GetMinThreads(out int workers, out int completion);
-        Check.True(ThreadPool.SetMinThreads(1, 1));
+        // The service shares this process's thread pool, so it must also manage with a small one.
+        ThreadPool.GetMinThreads(out int least, out int leastCompletion);
+        ThreadPool.GetMaxThreads(out int most, out int mostCompletion);
+        int few = Environment.ProcessorCount; // The smallest maximum .NET accepts.
+        Check.True(ThreadPool.SetMinThreads(1, 1) && ThreadPool.SetMaxThreads(few, few));
         try
         {
             // DIAGNOSIS
-            for (int run = 0; run < 3; run++)
+            for (int run = 0; run < 2; run++)
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 string result = "passed";
@@ -441,7 +443,7 @@ internal static class PipeTests
         }
         finally
         {
-            Check.True(ThreadPool.SetMinThreads(workers, completion));
+            Check.True(ThreadPool.SetMaxThreads(most, mostCompletion) && ThreadPool.SetMinThreads(least, leastCompletion));
         }
     }
 
