@@ -418,55 +418,6 @@ internal static class PipeTests
         Check.True(ThreadPool.SetMinThreads(1, 1) && ThreadPool.SetMaxThreads(few, few));
         try
         {
-            // DIAGNOSIS
-            foreach (bool onPool in new[] { true, false })
-            {
-                int rounds = 0;
-                int failures = 0;
-                string first = "none";
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                while (clock.Elapsed < TimeSpan.FromSeconds(20) && failures < 3)
-                {
-                    using var f = new Fixture(more);
-                    string folder = f.Folder("a", 1);
-                    string during = "not stalled";
-                    using var end = new ManualResetEventSlim();
-                    var watch = new Thread(() =>
-                    {
-                        if (!end.Wait(TimeSpan.FromSeconds(3)))
-                        {
-                            during = $"after 3 s: {ThreadPool.ThreadCount} pool threads, {ThreadPool.PendingWorkItemCount} work items waiting";
-                        }
-                    });
-                    watch.Start();
-                    try
-                    {
-                        rounds++;
-                        Task.WaitAll([.. Enumerable.Range(0, 20).Select(i => Task.Run(async () =>
-                        {
-                            FolderSizeClient client = onPool ? f.Connect() : await Task.Factory.StartNew(f.Connect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
-                            await using (client.ConfigureAwait(false))
-                            {
-                                _ = await client.GetFolderSizesAsync([folder], CancellationToken.None).ConfigureAwait(false);
-                            }
-                        }))]);
-                    }
-                    catch (AggregateException e)
-                    {
-                        failures++;
-                        end.Set();
-                        watch.Join();
-                        first = $"{e.InnerExceptions.Count} clients, {e.InnerExceptions[0].Message}; {during}; asked again: {f.Ask(folder).Folders[0].Status}";
-                    }
-
-                    end.Set();
-                    watch.Join();
-                }
-
-                Console.WriteLine($"    note: DIAGNOSIS on pool {onPool}: {failures} of {rounds} rounds failed; last: {first}");
-            }
-
-            // END
             ManyClients(20, more);
         }
         finally
