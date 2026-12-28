@@ -29,7 +29,7 @@ Chosen to have something to test. It can change freely until the first release; 
 
 ## Open points and acceptance gates
 
-Acceptance of the wire format and limits above; the refresh and invalidation model; administrator operations other than a rebuild, if any are needed.
+Acceptance of the wire format and limits above; the refresh and invalidation model (options in [ADR-012](ADR-012-change-notifications.md)); administrator operations other than a rebuild, if any are needed.
 
 The design must also cover the threats P1 to P16 in [the threat model](../security/threat-model.md), in particular:
 

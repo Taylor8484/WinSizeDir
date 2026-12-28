@@ -40,6 +40,7 @@ Network shares/mapped drives, non-NTFS volumes, removable volumes by default, ra
 | ADR-009 | Anti-cheat compatibility, narrow process scope, no evasion, safe disable/uninstall | Agreed requirements; compatibility is unverified |
 | ADR-010 | MSI deployment (WiX candidate), signed releases, offline compatibility data | Proposed; installer/loading/signing choices pending |
 | ADR-011 | Open-source licensing | **Decided** (maintainer, 2026-11-28): GPL-3.0; variant `GPL-3.0-or-later` (maintainer, 2026-11-29) |
+| ADR-012 | Change notifications | Proposed; options for the maintainer to choose from |
 
 Each ADR has a file in `docs/adr/`. Do not treat candidate APIs, illustrative targets, or proposed implementation details as tested facts. Do not silently resolve open ADRs. Record the evidence, trade-offs, test outcomes and recommendation before promoting an ADR to accepted. Maintainer decisions are logged in `docs/decisions-log.md`.
 

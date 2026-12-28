@@ -15,6 +15,7 @@ Contributors may draft or update an ADR as **proposed**. Only the maintainer mar
 | [ADR-009](ADR-009-anti-cheat-compatibility.md) | Anti-cheat compatibility and system integrity | Proposed (requirements agreed; compatibility unverified) |
 | [ADR-010](ADR-010-deployment.md) | Deployment and signing | Proposed |
 | [ADR-011](ADR-011-licence.md) | Open-source licence | Decided by maintainer, 2026-11-28 |
+| [ADR-012](ADR-012-change-notifications.md) | Change notifications | Proposed; options for the maintainer to choose from |
 
 ## Template
 
