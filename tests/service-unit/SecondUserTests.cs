@@ -21,12 +21,13 @@ using Microsoft.Win32.SafeHandles;
 namespace FolderSize.Service.Tests;
 
 /// <summary>
-/// The rules between users (ADR-008), with a real ordinary account that exists only while these
+/// The rules between users (ADR-008), with real ordinary accounts that exist only while these
 /// run, and with altered copies of this process's own token.
 /// </summary>
 internal static partial class SecondUserTests
 {
     private const string UserName = "foldersize-test";
+    private const string OtherUserName = "foldersize-test-2";
     internal const int Interactive = 2;
     private const int Network = 3;
 
@@ -39,8 +40,11 @@ internal static partial class SecondUserTests
         yield return (nameof(SettingDecidesForOrdinaryUser), WithUser(withTestUser, SettingDecidesForOrdinaryUser));
         yield return (nameof(StatusTellsOrdinaryUsersOnlyStates), WithUser(withTestUser, StatusTellsOrdinaryUsersOnlyStates));
         yield return (nameof(FolderCheckUsesCallersRights), WithUser(withTestUser, FolderCheckUsesCallersRights));
-        yield return (nameof(StuckUserDoesNotStopOthers), WithUser(withTestUser, StuckUserDoesNotStopOthers));
-        yield return (nameof(FloodFromAnotherSessionDoesNotStopOthers), WithUser(withTestUser, FloodFromAnotherSessionDoesNotStopOthers));
+        yield return (nameof(StuckUserDoesNotStopOthers), WithTwoUsers(withTestUser, StuckUserDoesNotStopOthers));
+        yield return (nameof(FloodFromAnotherSessionDoesNotStopOthers), WithTwoUsers(withTestUser, FloodFromAnotherSessionDoesNotStopOthers));
+        yield return (nameof(EachUserSeesOnlyTheirOwn), WithTwoUsers(withTestUser, EachUserSeesOnlyTheirOwn));
+        yield return (nameof(UsersAreNotMixedUp), WithTwoUsers(withTestUser, UsersAreNotMixedUp));
+        yield return (nameof(ConnectionKeepsItsUser), WithTwoUsers(withTestUser, ConnectionKeepsItsUser));
         yield return (nameof(AnonymousIsKeptOut), PipeTests.Elevated(AnonymousIsKeptOut));
         yield return (nameof(AppContainerIsKeptOut), WithUser(withTestUser, AppContainerIsKeptOut));
         yield return (nameof(SwappedFolderGivesNothingAway), WithUser(withTestUser, SwappedFolderGivesNothingAway));
@@ -70,6 +74,20 @@ internal static partial class SecondUserTests
         }
     });
 
+    // Both accounts have the same password; each exists only while the body runs.
+    private static Action WithTwoUsers(bool allowed, Action body) => WithUser(allowed, () =>
+    {
+        Net("user", OtherUserName, _password!, "/add");
+        try
+        {
+            body();
+        }
+        finally
+        {
+            Net("user", OtherUserName, "/delete");
+        }
+    });
+
     private static void Net(params string[] arguments)
     {
         var start = new ProcessStartInfo("net.exe", arguments) { RedirectStandardError = true };
@@ -79,9 +97,13 @@ internal static partial class SecondUserTests
         Check.True(process.ExitCode == 0, error);
     }
 
-    internal static T As<T>(int logonType, Func<T> body)
+    internal static T As<T>(int logonType, Func<T> body) => As(UserName, logonType, body);
+
+    private static T AsOther<T>(Func<T> body) => As(OtherUserName, Interactive, body);
+
+    private static T As<T>(string user, int logonType, Func<T> body)
     {
-        if (!LogonUser(UserName, ".", _password!, logonType, 0, out SafeAccessTokenHandle token))
+        if (!LogonUser(user, ".", _password!, logonType, 0, out SafeAccessTokenHandle token))
         {
             throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
@@ -163,7 +185,8 @@ internal static partial class SecondUserTests
         FolderSizeClient[] clients = [As(Interactive, f.Connect), As(Interactive, f.Connect), As(Interactive, f.Connect)];
         Task<Reply>[] waiting = [.. clients.Take(2).Select(c => c.GetFolderSizesAsync([stuck], CancellationToken.None))];
         PipeTests.Until(() => Fixture.Wait(clients[2].GetFolderSizesAsync([a], CancellationToken.None)).Folders[0].Status == FolderStatus.Busy, seconds: 3);
-        Check.Equal(1L, f.Ask(a).Folders[0].Bytes); // The other user is served meanwhile.
+        Check.Equal(1L, AsOther(() => f.Ask(a)).Folders[0].Bytes); // The other ordinary user is served meanwhile,
+        Check.Equal(1L, f.Ask(a).Folders[0].Bytes); // and so is the administrator.
         Check.True(waiting.All(w => !w.IsCompleted));
         Check.True(waiting.All(w => Fixture.Wait(w).Folders[0].Status == FolderStatus.Busy));
         foreach (FolderSizeClient client in clients)
@@ -198,9 +221,10 @@ internal static partial class SecondUserTests
             var clock = Stopwatch.StartNew();
             while (clock.Elapsed < TimeSpan.FromSeconds(8)) // Longer than a silent connection may last.
             {
-                var one = Stopwatch.StartNew();
-                Check.Equal(new FolderAnswer(FolderStatus.Ready, 1), f.Ask(a).Folders[0]);
-                slowest = one.Elapsed > slowest ? one.Elapsed : slowest;
+                // The administrator and the other ordinary user in turn.
+                (FolderAnswer answer, TimeSpan took) = served % 2 == 0 ? Timed() : AsOther(Timed);
+                Check.Equal(new FolderAnswer(FolderStatus.Ready, 1), answer);
+                slowest = took > slowest ? took : slowest;
                 served++;
             }
 
@@ -225,6 +249,110 @@ internal static partial class SecondUserTests
         using var me = Process.GetCurrentProcess();
         Check.True(numbers[0] != me.SessionId && numbers[1] > new PipeServerOptions().MaxConnections && numbers[2] > 0);
         Check.True(served > 20 && slowest < TimeSpan.FromSeconds(3));
+
+        (FolderAnswer, TimeSpan) Timed()
+        {
+            var one = Stopwatch.StartNew();
+            return (f.Ask(a).Folders[0], one.Elapsed);
+        }
+    }
+
+    // Two ordinary users, each with a folder closed to the other, and one that is taken from the first.
+    private static void EachUserSeesOnlyTheirOwn()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        (string[] folders, SecurityIdentifier second) = PrivateFolders(f);
+        FolderSizeClient[] clients = [As(Interactive, f.Connect), AsOther(f.Connect)];
+        Reply Ask(int i) => Fixture.Wait(clients[i].GetFolderSizesAsync(folders, CancellationToken.None));
+        FolderAnswer nothing = new(FolderStatus.NotAvailable, 0);
+        FolderAnswer[] sizes = [new(FolderStatus.Ready, 1), new(FolderStatus.Ready, 2), new(FolderStatus.Ready, 3)];
+        Check.True(Ask(0).Folders.SequenceEqual([sizes[0], nothing, sizes[2]]));
+        Check.True(Ask(1).Folders.SequenceEqual([nothing, sizes[1], sizes[2]]));
+        Check.True(f.Ask(folders).Folders.SequenceEqual(sizes)); // An administrator who may list all three.
+
+        Close(folders[2], second); // Counts from the next request, on the connections already open.
+        Check.True(Ask(0).Folders.SequenceEqual([sizes[0], nothing, nothing]));
+        Check.True(Ask(1).Folders.SequenceEqual([nothing, sizes[1], sizes[2]]));
+
+        f.ShowToEveryone = false;
+        Check.Equal(ReplyStatus.NotPermitted, Ask(0).Status);
+        Check.Equal(ReplyStatus.NotPermitted, Ask(1).Status);
+        foreach (FolderSizeClient client in clients)
+        {
+            client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+    }
+
+    // Both users and the administrator ask at the same moment, over and over: the service acts as
+    // one and then another on the same threads, and must never answer one with another's rights.
+    private static void UsersAreNotMixedUp()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        (string[] folders, _) = PrivateFolders(f);
+        (Func<FolderSizeClient> Connect, bool[] Sees)[] users =
+        [
+            (() => As(Interactive, f.Connect), [true, false, true]),
+            (() => AsOther(f.Connect), [false, true, true]),
+            (f.Connect, [true, true, true]),
+        ];
+        int[] asked = new int[users.Length];
+        var clock = Stopwatch.StartNew();
+        using var together = new Barrier(2 * users.Length);
+        var threads = new Task[2 * users.Length];
+        for (int t = 0; t < threads.Length; t++)
+        {
+            int user = t % users.Length;
+            threads[t] = Task.Factory.StartNew(
+                () =>
+                {
+                    FolderSizeClient client = users[user].Connect();
+                    FolderAnswer[] expected = [.. users[user].Sees.Select((sees, i) => sees ? new FolderAnswer(FolderStatus.Ready, i + 1) : new FolderAnswer(FolderStatus.NotAvailable, 0))];
+                    Check.True(together.SignalAndWait(TimeSpan.FromSeconds(20)));
+                    while (clock.Elapsed < TimeSpan.FromSeconds(5))
+                    {
+                        Reply reply = Fixture.Wait(client.GetFolderSizesAsync(folders, CancellationToken.None));
+                        Check.True(reply.Folders.SequenceEqual(expected), $"user {user}: {string.Join(", ", reply.Folders)}");
+                        Interlocked.Increment(ref asked[user]);
+                    }
+
+                    client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+        }
+
+        Task.WaitAll(threads);
+        Console.WriteLine($"    note: requests answered at the same time: {string.Join(", ", asked)}");
+        Check.True(asked.All(n => n > 100));
+    }
+
+    // A connection handed to another user does not get that user's rights.
+    private static void ConnectionKeepsItsUser()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        (string[] folders, _) = PrivateFolders(f);
+        FolderSizeClient client = As(Interactive, f.Connect);
+        Reply Ask() => Fixture.Wait(client.GetFolderSizesAsync(folders, CancellationToken.None));
+        FolderAnswer[] own = [new(FolderStatus.Ready, 1), new(FolderStatus.NotAvailable, 0), new(FolderStatus.Ready, 3)];
+        Check.True(Ask().Folders.SequenceEqual(own));
+        Check.True(AsOther(Ask).Folders.SequenceEqual(own));
+        Check.True(Ask().Folders.SequenceEqual(own)); // Here as the administrator.
+        client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    // The first user's folder, the second user's, and one for both; their sizes are 1, 2 and 3.
+    private static (string[] Folders, SecurityIdentifier Second) PrivateFolders(Fixture f)
+    {
+        Caller[] callers = [As(Interactive, Caller.OfCurrentThread), AsOther(Caller.OfCurrentThread)];
+        Check.True(callers.All(c => c is { IsAdministrator: false, IsInteractive: true, IsSandboxed: false }));
+        Check.True(callers[0].UserSid != callers[1].UserSid);
+        var first = new SecurityIdentifier(callers[0].UserSid);
+        var second = new SecurityIdentifier(callers[1].UserSid);
+        string[] folders = [f.Folder("first", 1), f.Folder("second", 2), f.Folder("both", 3)];
+        Close(folders[0], first);
+        Close(folders[1], second);
+        return (folders, second);
     }
 
     /// <summary>The helper: floods the pipe as the ordinary user until told to stop.</summary>
@@ -446,13 +574,19 @@ internal static partial class SecondUserTests
         }
     }
 
-    private static void Close(string folder)
+    // Leaves the folder to administrators and the users named.
+    private static void Close(string folder, params SecurityIdentifier[] users)
     {
         var closed = new DirectorySecurity();
         closed.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         closed.AddAccessRule(new FileSystemAccessRule(
             new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl,
             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        foreach (SecurityIdentifier user in users)
+        {
+            closed.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+        }
+
         new DirectoryInfo(folder).SetAccessControl(closed);
     }
 
