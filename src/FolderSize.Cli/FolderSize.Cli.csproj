@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The command-line tool, foldersize.exe (SPEC section 3). An ordinary client of the service:
+    it uses the same pipe and gets the same answers as any other program of the same user.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FolderSize.Cli</RootNamespace>
+    <AssemblyName>foldersize</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FolderSize.Service.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FolderSize.Ipc\FolderSize.Ipc.csproj" />
+  </ItemGroup>
+
+</Project>

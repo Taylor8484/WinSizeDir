@@ -29,6 +29,7 @@ internal static class ProtectedDirectoryTests
         yield return (nameof(RefusesReadableFileInside), Elevated(RefusesReadableFileInside));
         yield return (nameof(RefusesReparsePoints), Elevated(RefusesReparsePoints));
         yield return (nameof(RefusesReplaceableParent), Elevated(RefusesReplaceableParent));
+        yield return (nameof(AdmitsOneServiceWhenAsked), Elevated(AdmitsOneServiceWhenAsked));
         yield return (nameof(RefusesPathsThatAreNotLocal), RefusesPathsThatAreNotLocal);
     }
 
@@ -146,6 +147,23 @@ internal static class ProtectedDirectoryTests
         Allow(parent, Users, FileSystemRights.Modify);
         Check.Throws<SecurityException>(() => ProtectedDirectory.CreateOrVerify(Path.Combine(parent, "child")));
         Check.True(!Directory.Exists(Path.Combine(parent, "child")));
+    }
+
+    private static void AdmitsOneServiceWhenAsked(string root)
+    {
+        var service = new SecurityIdentifier("S-1-5-80-1-2-3-4-5");
+        string path = Path.Combine(root, "service");
+        IndexDirectory dir = IndexDirectory.OpenProtected(path, "vol", service);
+        Helpers.BuildAndPublish(dir, new Model(3));
+        ProtectedDirectory.Verify(path, service);
+        ProtectedDirectory.CreateOrVerify(Path.Combine(path, "below"), service); // As a parent.
+
+        Check.Throws<SecurityException>(() => ProtectedDirectory.Verify(path)); // Not unless asked.
+        Check.Throws<SecurityException>(() => ProtectedDirectory.Verify(path, new SecurityIdentifier("S-1-5-80-1-2-3-4-6")));
+        foreach (string sid in new[] { "S-1-5-80-0", "S-1-5-32-545", "S-1-1-0" })
+        {
+            Check.Throws<ArgumentException>(() => ProtectedDirectory.CreateOrVerify(path, new SecurityIdentifier(sid)));
+        }
     }
 
     private static void RefusesPathsThatAreNotLocal()

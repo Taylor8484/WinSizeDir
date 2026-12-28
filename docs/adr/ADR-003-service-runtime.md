@@ -12,17 +12,33 @@ See the specification section above. Summarize here when this ADR is next revise
 
 The service and core are C# on .NET 10 LTS, self-contained. Native AOT only if measurements justify it.
 
+The service runs as LocalSystem with unneeded privileges removed and a restricted service SID (maintainer, 2026-12-27; ADR-008).
+
 ## Evidence
 
-None yet.
+The published, self-contained service program was installed and run on a GitHub Actions machine (Windows Server 2025, build 26100), indexing a 256 MB virtual disk (2026-12-27; `ServiceProgramWorks` in `tests/service-unit`) [M]:
+
+- **Identity.** LocalSystem, restricted service SID, `SeImpersonatePrivilege` declared. The token held only that and `SeChangeNotifyPrivilege`, which Windows never removes. Building, following changes, the folder check and database writes all worked, so backup privilege is not needed for them.
+- **Lifecycle.** It catches up after a stop and after being killed, rebuilds after the journal is replaced, answers nothing while there is no journal, and fails to start when its pipe name is taken.
+- **Log.** The event log entries contained none of the file or folder names used.
+- **Memory.** 37 MB working set shortly after the first build, on a nearly empty volume. This says little about a real one.
+
+## Provisional choices (2026-12-27)
+
+Made to have something to test; the maintainer has not accepted them.
+
+- **Windows service support** comes from `System.ServiceProcess.ServiceController` (maintainer agreed to the package).
+- **Test volumes only.** The program refuses any volume not labelled `FSFIXTURE` until ADR-008 is accepted.
+- **Settings.** Volumes and index folder are on the service's command line. The disclosure setting is `ShowTotalsToEveryone` (DWORD, exactly 1 is on) in `HKLM\SOFTWARE\FolderSize`.
+- **The index folder is created by whoever installs the service**, because the restricted service cannot create it [A].
+- **Failures** are retried after 1 second, doubling up to 5 minutes. A volume that may be stale answers nothing.
+- **Low disk space.** The limit is the maintainer's (1 GB or 5% of the drive that holds the index, whichever is smaller; 2026-12-28). Provisional details: measured every 10 seconds and after every batch, resumed once a tenth more than the limit is free, and retried ever more slowly when the index itself does not fit. The last steps of a build are not interrupted, so a build can go somewhat below the limit.
 
 ## Open points and acceptance gates
 
-- Idle working set measurement against the 50 MB aspiration.
-- Service identity (with ADR-008). The code needs only backup privilege and read-only volume handles.
-  - Test whether a per-service account is enough. Microsoft documents that opening a volume needs administrative privileges ([CreateFileW, "Physical Disks and Volumes"](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)), so it may not be.
-  - If LocalSystem is needed, declare the service's required privileges so the others are removed from its token, and give it a restricted service SID. Keep the impersonation privilege: the check in ADR-008 needs it.
-  - `ProtectedDirectory` admits only SYSTEM and Administrators; another identity would have to be added there.
+- Idle working set on a real-sized volume, against the 50 MB aspiration.
+- Service identity: repeat on Windows 11, with `tests/service-vm/service-vm.ps1` in the test virtual machine.
+- A volume whose drive letter is reassigned while the service runs is not handled.
 
 ## Alternatives, trade-offs, limitations, rollback
 

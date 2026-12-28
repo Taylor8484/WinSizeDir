@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests for the pipe protocol, the caller policy and the pipe server, with made-up totals.
+    The protocol and policy tests need nothing. The pipe tests need an elevated process. The
+    tests with a second user create a local account and delete it again, so they run only with
+    the option with-test-user, which is meant for throwaway machines.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FolderSize.Service.Tests</RootNamespace>
+    <AssemblyName>FolderSize.Service.Tests</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\shared\Check.cs" Link="Check.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FolderSize.Cli\FolderSize.Cli.csproj" />
+    <ProjectReference Include="..\..\src\FolderSize.Service\FolderSize.Service.csproj" />
+    <ProjectReference Include="..\..\src\FolderSize.Storage\FolderSize.Storage.csproj" />
+  </ItemGroup>
+
+</Project>

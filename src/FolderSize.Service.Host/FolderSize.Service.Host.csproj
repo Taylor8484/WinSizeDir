@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The Windows service program (ADR-003): starts and stops the pipe server and the volume
+    indexers. Shipped self-contained: dotnet publish -c Release (add "self-contained").
+    Dependencies are pinned as in FolderSize.Storage; see THIRD-PARTY-NOTICES.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>FolderSize.Service.Host</RootNamespace>
+    <AssemblyName>FolderSize.Service.Host</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FolderSize.Service\FolderSize.Service.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="[10.0.15]" />
+  </ItemGroup>
+
+</Project>

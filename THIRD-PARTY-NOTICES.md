@@ -2,7 +2,7 @@
 
 For every component or borrowed source file, record: name, repository, exact version or commit, licence (verified at that commit), which files use it, and its required notice text.
 
-No third-party source code is vendored in this repository, and no code has been copied from another project. Package dependencies are listed below with exact versions. `src/FolderSize.Storage/packages.lock.json` pins every transitive package.
+No third-party source code is vendored in this repository, and no code has been copied from another project. Package dependencies are listed below with exact versions. The `packages.lock.json` files pin every transitive package.
 
 ## Microsoft.Data.Sqlite and Microsoft.Data.Sqlite.Core
 
@@ -50,6 +50,14 @@ SOFTWARE.
 - **Where it is used:** loaded by `Microsoft.Data.Sqlite` in `src/FolderSize.Storage`.
 
 `SQLitePCLRaw.core` also declares `System.Memory` 4.5.3 and its dependencies (MIT, .NET Foundation) for netstandard2.0. On .NET 10 the SDK prunes them because the framework provides them, and they are not in the lock file.
+
+## System.ServiceProcess.ServiceController and System.Diagnostics.EventLog
+
+- **Packages:** `System.ServiceProcess.ServiceController` 10.0.15 (direct, exact version), `System.Diagnostics.EventLog` 10.0.15 (transitive), from nuget.org.
+- **Repository:** https://github.com/dotnet/dotnet, commit `8e0f8ed2312954727f8919d7d1c2f78b483b4ee7` (from the packages' own `.nuspec`).
+- **Licence:** MIT. This is the packages' licence expression, and it was verified in `src/runtime/LICENSE.TXT` at that commit.
+- **Where they are used:** `src/FolderSize.Service.Host` (running as a Windows service, ADR-003).
+- **Required notice:** the same MIT text and copyright line as for Microsoft.Data.Sqlite above.
 
 ## Microsoft Detours
 

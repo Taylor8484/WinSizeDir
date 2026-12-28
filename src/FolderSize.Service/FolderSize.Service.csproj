@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    What the service does: the pipe, who may ask, how a folder is opened (ADR-007, ADR-008,
+    docs/security/threat-model.md), and one indexer per volume. FolderSize.Service.Host is the
+    program Windows starts.
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>FolderSize.Service</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FolderSize.Service.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FolderSize.Indexing\FolderSize.Indexing.csproj" />
+    <ProjectReference Include="..\FolderSize.Ipc\FolderSize.Ipc.csproj" />
+    <ProjectReference Include="..\FolderSize.Storage\FolderSize.Storage.csproj" />
+  </ItemGroup>
+
+</Project>

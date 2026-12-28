@@ -254,6 +254,10 @@ function Build-Tree {
         }
         & icacls.exe $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls failed on $dir" }
+        # Whoever creates a directory can get an entry of its own there, which is not inherited.
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & icacls.exe $dir /remove:g '*S-1-5-32-544' "*$me" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls failed on $dir" }
     }
 
     Test-Tree $root

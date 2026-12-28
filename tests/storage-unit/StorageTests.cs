@@ -169,6 +169,8 @@ internal static class StoreTests
         yield return (nameof(ApplyingTwiceChangesNothing), ApplyingTwiceChangesNothing);
         yield return (nameof(BrokenUpdateRollsBack), BrokenUpdateRollsBack);
         yield return (nameof(DirectoryCannotMoveUnderItself), DirectoryCannotMoveUnderItself);
+        yield return (nameof(QueriesSeeWholeBatchesOnly), QueriesSeeWholeBatchesOnly);
+        yield return (nameof(DamagedIndexAsksForRebuild), DamagedIndexAsksForRebuild);
     }
 
     private static void BuildMatchesModel()
@@ -180,6 +182,72 @@ internal static class StoreTests
         long g = Helpers.BuildAndPublish(dir, model);
         using IndexStore store = IndexStore.Open(dir.PathOf(g));
         Helpers.CheckAgainstModel(store, model);
+    }
+
+    // Each batch gives two files in different folders the same size, so a query that saw half a
+    // batch would find the root's total odd or not twice a folder's.
+    private static void QueriesSeeWholeBatchesOnly()
+    {
+        using var temp = new TempDir();
+        var model = new Model(5);
+        ulong a = model.NewRef();
+        ulong b = model.NewRef();
+        ulong x = model.NewRef();
+        ulong y = model.NewRef();
+        model.Directories[a] = (Model.RootRef, "a");
+        model.Directories[b] = (Model.RootRef, "b");
+        model.Files[x] = (1, [new Link(a, "x")]);
+        model.Files[y] = (1, [new Link(b, "y")]);
+        var dir = new IndexDirectory(temp.Path, "vol");
+        string path = dir.PathOf(Helpers.BuildAndPublish(dir, model));
+        using IndexStore store = IndexStore.Open(path);
+        using IndexQuery query = IndexQuery.Open(path);
+        using var stop = new System.Threading.CancellationTokenSource();
+        long reads = 0;
+        var reader = System.Threading.Tasks.Task.Run(() =>
+        {
+            long last = 0;
+            while (!stop.IsCancellationRequested)
+            {
+                Totals t = query.GetTotals(Model.RootRef)!.Value;
+                Check.True(t.LogicalComplete && t.Logical % 2 == 0 && t.Logical >= last);
+                last = (long)t.Logical;
+                reads++;
+            }
+        });
+        for (int size = 2; size <= 100; size++)
+        {
+            store.Apply(
+                [
+                    new CurrentState(x, true, EntryKind.File, 0x20, 0, size, size, [new Link(a, "x")]),
+                    new CurrentState(y, true, EntryKind.File, 0x20, 0, size, size, [new Link(b, "y")]),
+                ], size);
+            Check.Equal(2L * size, query.GetTotals(Model.RootRef)!.Value.Logical);
+        }
+
+        stop.Cancel();
+        reader.Wait();
+        Check.True(reads > 0);
+        Check.True(query.GetTotals(x) is null); // A file.
+    }
+
+    private static void DamagedIndexAsksForRebuild()
+    {
+        using var temp = new TempDir();
+        string path = Path.Combine(temp.Path, "bad.db");
+        File.WriteAllText(path, new string('x', 10_000));
+        Exception? error = null;
+        try
+        {
+            IndexStore.Open(path).Dispose();
+        }
+        catch (Exception e) when (IndexQuery.NeedsRebuild(e))
+        {
+            error = e;
+        }
+
+        Check.True(error is not null);
+        Check.True(!IndexQuery.NeedsRebuild(new IOException()));
     }
 
     private static void HardLinksCountPerEntry()

@@ -16,6 +16,10 @@ namespace FolderSize.Storage;
 /// <remarks>
 /// An existing directory is checked, never repaired: one that is not protected may already
 /// hold files another user planted. Needs an elevated caller.
+/// <para>
+/// A service with a restricted service SID can write only what grants that SID (or a few general
+/// ones) access, so its own SID can be admitted as well (ADR-003). No other SID can.
+/// </para>
 /// </remarks>
 public static class ProtectedDirectory
 {
@@ -38,16 +42,18 @@ public static class ProtectedDirectory
     /// exists. Its parent must exist; create nested directories one level at a time.
     /// </summary>
     /// <param name="path">A full path on a local drive.</param>
+    /// <param name="service">The SID of the one service that may use it too (<c>S-1-5-80-…</c>), or null.</param>
     /// <exception cref="SecurityException">The directory, something in it or a parent is not safe to use.</exception>
-    public static void CreateOrVerify(string path)
+    public static void CreateOrVerify(string path, SecurityIdentifier? service = null)
     {
         DirectoryInfo directory = Local(path);
-        VerifyParents(directory);
+        CheckService(service);
+        VerifyParents(directory, service);
 
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.SetOwner(Administrators);
-        foreach (SecurityIdentifier sid in new[] { LocalSystem, Administrators })
+        foreach (SecurityIdentifier sid in service is null ? [LocalSystem, Administrators] : new[] { LocalSystem, Administrators, service })
         {
             security.AddAccessRule(new FileSystemAccessRule(
                 sid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
@@ -56,17 +62,19 @@ public static class ProtectedDirectory
         // The list is applied as the directory is created, so there is no moment without it.
         // When the directory exists this does nothing; the check below decides.
         directory.Create(security);
-        VerifySelfAndContents(directory);
+        VerifySelfAndContents(directory, service);
     }
 
     /// <summary>Checks <paramref name="path"/>, everything directly in it, and its parents.</summary>
     /// <param name="path">A full path on a local drive.</param>
+    /// <param name="service">The SID of the one service that may use it too (<c>S-1-5-80-…</c>), or null.</param>
     /// <exception cref="SecurityException">The directory, something in it or a parent is not safe to use.</exception>
-    public static void Verify(string path)
+    public static void Verify(string path, SecurityIdentifier? service = null)
     {
         DirectoryInfo directory = Local(path);
-        VerifyParents(directory);
-        VerifySelfAndContents(directory);
+        CheckService(service);
+        VerifyParents(directory, service);
+        VerifySelfAndContents(directory, service);
     }
 
     private static DirectoryInfo Local(string path)
@@ -81,7 +89,16 @@ public static class ProtectedDirectory
         return new DirectoryInfo(full);
     }
 
-    private static void VerifyParents(DirectoryInfo directory)
+    // Per-service SIDs only: S-1-5-80 and five hash parts. S-1-5-80-0 is every service.
+    private static void CheckService(SecurityIdentifier? service)
+    {
+        if (service is not null && !(service.Value.StartsWith("S-1-5-80-", StringComparison.Ordinal) && service.Value.Split('-').Length == 9))
+        {
+            throw new ArgumentException("Not the SID of one service.", nameof(service));
+        }
+    }
+
+    private static void VerifyParents(DirectoryInfo directory, SecurityIdentifier? service)
     {
         for (DirectoryInfo? d = directory.Parent; d is not null; d = d.Parent)
         {
@@ -95,6 +112,7 @@ public static class ProtectedDirectory
                 if (rule.AccessControlType == AccessControlType.Allow
                     && (rule.PropagationFlags & PropagationFlags.InheritOnly) == 0
                     && (rule.FileSystemRights & ReplaceRights) != 0
+                    && (SecurityIdentifier)rule.IdentityReference != service
                     && !IsTrusted((SecurityIdentifier)rule.IdentityReference, allowTrustedInstaller: true))
                 {
                     throw new SecurityException($"'{d.FullName}' lets {rule.IdentityReference} replace what is in it.");
@@ -103,7 +121,7 @@ public static class ProtectedDirectory
         }
     }
 
-    private static void VerifySelfAndContents(DirectoryInfo directory)
+    private static void VerifySelfAndContents(DirectoryInfo directory, SecurityIdentifier? service)
     {
         directory.Refresh();
         RejectReparsePoint(directory);
@@ -114,7 +132,7 @@ public static class ProtectedDirectory
         }
 
         RejectOwner(directory, security, allowTrustedInstaller: false);
-        RejectOtherUsers(directory, security);
+        RejectOtherUsers(directory, security, service);
 
         // The defaults would skip hidden and system entries.
         var everything = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
@@ -125,7 +143,7 @@ public static class ProtectedDirectory
                 ? d.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner)
                 : ((FileInfo)entry).GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner);
             RejectOwner(entry, entrySecurity, allowTrustedInstaller: false);
-            RejectOtherUsers(entry, entrySecurity);
+            RejectOtherUsers(entry, entrySecurity, service);
         }
     }
 
@@ -145,11 +163,13 @@ public static class ProtectedDirectory
         }
     }
 
-    private static void RejectOtherUsers(FileSystemInfo entry, FileSystemSecurity security)
+    private static void RejectOtherUsers(FileSystemInfo entry, FileSystemSecurity security, SecurityIdentifier? service)
     {
         foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)))
         {
-            if (rule.AccessControlType == AccessControlType.Allow && !IsTrusted((SecurityIdentifier)rule.IdentityReference, allowTrustedInstaller: false))
+            if (rule.AccessControlType == AccessControlType.Allow
+                && (SecurityIdentifier)rule.IdentityReference != service
+                && !IsTrusted((SecurityIdentifier)rule.IdentityReference, allowTrustedInstaller: false))
             {
                 throw new SecurityException($"'{entry.FullName}' gives access to {rule.IdentityReference}.");
             }

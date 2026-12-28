@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="FolderSize.Indexing.Tests" />
+    <InternalsVisibleTo Include="FolderSize.Service" />
   </ItemGroup>
 
 </Project>

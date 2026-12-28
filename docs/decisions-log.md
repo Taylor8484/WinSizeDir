@@ -2,15 +2,25 @@
 
 Newest first. These override older text elsewhere; if you find a conflict, report it.
 
+## 2026-12-28
+
+| Topic | Decision | Still open |
+|---|---|---|
+| Low disk space (ADR-003) | The service stops updating and shows no sizes while the drive that holds the index has less than 1 GB or 5% free, whichever is smaller. It resumes by itself | Limits on database size and rebuild frequency |
+
 ## 2026-12-27
 
-Taken while working through a security review of the repository.
+Taken while working through a security review of the repository and the threat model that followed.
 
 | Topic | Decision | Still open |
 |---|---|---|
 | Untested compatibility maps (ADR-002) | A map the project has not tested does **not** activate by default; the user can opt in. Replaces the decision of 2026-11-29 that untested maps activate by default | Wording of the opt-in |
 | Map signing (ADR-002) | The maintainer holds a root key offline. It signs a short-lived key, which the map workflow uses. Replaces the self-generated key kept as a GitHub repository secret (2026-11-29) | Algorithm, lifetime of the short-lived key, renewal routine, revocation |
-| Disclosure (ADR-008) | The install-time setting that shows folder totals to all interactive local users defaults to **off**. Whatever the setting, the service checks that the caller may list the requested folder | Administrator wording, behaviour when off, threat model. A total can still include restricted descendants |
+| Disclosure (ADR-008) | The install-time setting that shows folder totals to all interactive local users defaults to **off**. Whatever the setting, the service checks that the caller may list the requested folder | A total can still include restricted descendants |
+| Setting off (ADR-008) | Administrators still see totals, elevated or not; other users see blanks | — |
+| Setting on (ADR-008) | Everyone signed in to a desktop sees totals, including through Remote Desktop | — |
+| Installer wording (ADR-008) | The text in `docs/security/threat-model.md`, section 8 | — |
+| Service identity (ADR-003, ADR-008) | LocalSystem with unneeded privileges removed and a restricted service SID | Testing on Windows; whether backup privilege is needed |
 | Index directory (ADR-004) | Protected creation and checks are written now, as a separate entry point for the service. The harness and tests keep using ordinary directories | — |
 | Failed re-queries (ADR-005) | A failed batch is split until the unreadable file is alone, instead of making the whole batch pending | — |
 | Continuous integration | GitHub Actions builds the managed code and runs its unit tests on Windows. The native Explorer code stays a manual check | — |

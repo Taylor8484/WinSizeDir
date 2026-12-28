@@ -43,7 +43,7 @@ The detailed design is in [SPEC.md](SPEC.md). The reasoning behind each major ch
 - [x] **Initial indexing:** directory and file-layout providers built and checked against each other ([ADR-001](docs/adr/ADR-001-initial-indexing.md))
 - [x] **Storage:** per-volume SQLite index, crash-tested
 - [ ] **Journal updates:** in progress, with USN reconciliation, gap handling and long soak tests
-- [ ] **Service, security and IPC:** real sizes won't be shown to users until the disclosure policy ([ADR-008](docs/adr/ADR-008-disclosure-policy.md)) is settled
+- [ ] **Service, security and IPC:** in progress. The service and a command-line tool run with the permission checks, on test volumes only. Real sizes won't be shown to users until the disclosure policy ([ADR-008](docs/adr/ADR-008-disclosure-policy.md)) is settled
 - [ ] **Explorer integration with real data, installer, first release**
 
 Open questions are listed in [SPEC.md §16](SPEC.md).
@@ -56,6 +56,7 @@ You need Windows 11 x64, the .NET 11 SDK and, for the native code, Visual Studio
 dotnet build FolderSize.slnx -c Debug
 dotnet run --project tests/indexing-unit -c Debug --no-build
 dotnet run --project tests/storage-unit -c Debug --no-build
+dotnet run --project tests/service-unit -c Debug --no-build
 
 # native Explorer spike: format check, build, test, lint
 pwsh -NoProfile -File tests\explorer-spike\spike.ps1 all
