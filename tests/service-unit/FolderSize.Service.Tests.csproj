@@ -5,6 +5,7 @@
     The protocol and policy tests need nothing. The pipe tests need an elevated process. The
     tests with a second user create a local account and delete it again, so they run only with
     the option with-test-user, which is meant for throwaway machines.
+    The option measure-writes runs no tests: it reports how much an index writes to a drive.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

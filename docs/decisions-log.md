@@ -7,6 +7,7 @@ Newest first. These override older text elsewhere; if you find a conflict, repor
 | Topic | Decision | Still open |
 |---|---|---|
 | Low disk space (ADR-003) | The service stops updating and shows no sizes while the drive that holds the index has less than 1 GB or 5% free, whichever is smaller. It resumes by itself | Limits on database size and rebuild frequency |
+| Change notifications (ADR-012) | A signal per drive, "something here changed": the first change at once, then at most one every 10 seconds, only for users who get sizes | How the Explorer adapter uses it; whether the index should write less |
 
 ## 2026-12-27
 

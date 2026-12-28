@@ -86,37 +86,3 @@ jobs:
             'HKLM:\SYSTEM\CurrentControlSet\Services\FolderSize', 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\FolderSize') | Where-Object { Test-Path $_ }
           if ($left) { throw "Left behind: $left" }
           if (-not (Test-Path 'R:\fx\plain\a.bin')) { throw 'The test drive was changed.' }
-
-  writes: # Temporary: measures once how much the service writes.
-    runs-on: windows-latest
-    timeout-minutes: 20
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: 1
-      DOTNET_NOLOGO: 1
-    steps:
-      - name: Fetch the commit
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          git init --quiet .
-          git remote add origin "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
-          git fetch --quiet --depth 1 origin $env:GITHUB_SHA
-          git checkout --quiet --detach FETCH_HEAD
-
-      - name: Install the pinned .NET SDK and the .NET 10 runtime
-        run: |
-          $dotnet = Join-Path $env:RUNNER_TEMP 'dotnet'
-          $script = Join-Path $env:RUNNER_TEMP 'dotnet-install.ps1'
-          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile $script
-          & $script -JSonFile global.json -InstallDir $dotnet
-          & $script -Runtime dotnet -Channel 10.0 -InstallDir $dotnet
-          "DOTNET_ROOT=$dotnet" >> $env:GITHUB_ENV
-          $dotnet >> $env:GITHUB_PATH
-
-      - name: Restore with the lock files
-        run: dotnet restore FolderSize.slnx --locked-mode
-
-      - name: Build
-        run: dotnet build FolderSize.slnx -c Debug --no-restore
-
-      - name: Measure
-        run: dotnet run --project tests/service-unit -c Debug --no-build -- --measure-writes
