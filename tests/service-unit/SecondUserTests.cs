@@ -40,6 +40,9 @@ internal static partial class SecondUserTests
         yield return (nameof(StatusTellsOrdinaryUsersOnlyStates), WithUser(withTestUser, StatusTellsOrdinaryUsersOnlyStates));
         yield return (nameof(FolderCheckUsesCallersRights), WithUser(withTestUser, FolderCheckUsesCallersRights));
         yield return (nameof(StuckUserDoesNotStopOthers), WithUser(withTestUser, StuckUserDoesNotStopOthers));
+        yield return (nameof(FloodFromAnotherSessionDoesNotStopOthers), WithUser(withTestUser, FloodFromAnotherSessionDoesNotStopOthers));
+        yield return (nameof(AnonymousIsKeptOut), PipeTests.Elevated(AnonymousIsKeptOut));
+        yield return (nameof(AppContainerIsKeptOut), WithUser(withTestUser, AppContainerIsKeptOut));
         yield return (nameof(SwappedFolderGivesNothingAway), WithUser(withTestUser, SwappedFolderGivesNothingAway));
         yield return (nameof(RedirectedDrivesGiveNothingAway), WithUser(withTestUser, RedirectedDrivesGiveNothingAway));
         yield return (nameof(OrdinaryUserCannotJoinAsServer), WithUser(withTestUser, OrdinaryUserCannotJoinAsServer));
@@ -167,6 +170,166 @@ internal static partial class SecondUserTests
         {
             client.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
+    }
+
+    // The ordinary user, in another Windows session, takes every connection they can get, again
+    // and again. The helper is started by the task scheduler, because that runs in session 0.
+    private static void FloodFromAnotherSessionDoesNotStopOthers()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        string a = f.Folder("a", 1);
+        string password = Path.Combine(f.Root, "password");
+        string script = Path.Combine(f.Root, "flood.cmd");
+        string result = Path.Combine(f.Root, "result");
+        File.WriteAllText(password, _password);
+        File.WriteAllLines(script,
+        [
+            "@set DOTNET_ROOT=" + Environment.GetEnvironmentVariable("DOTNET_ROOT"),
+            $"@\"{Environment.ProcessPath}\" --flood {f.PipeName} \"{f.Root}\" > \"{Path.Combine(f.Root, "output")}\" 2>&1",
+        ]);
+        string task = Path.GetFileName(f.Root);
+        ServiceProgramTests.Must("schtasks.exe", "/create", "/tn", task, "/sc", "once", "/st", "00:00", "/ru", "SYSTEM", "/tr", script, "/f");
+        long served = 0;
+        var slowest = TimeSpan.Zero;
+        try
+        {
+            ServiceProgramTests.Must("schtasks.exe", "/run", "/tn", task);
+            PipeTests.Until(() => File.Exists(Path.Combine(f.Root, "started")));
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed < TimeSpan.FromSeconds(8)) // Longer than a silent connection may last.
+            {
+                var one = Stopwatch.StartNew();
+                Check.Equal(new FolderAnswer(FolderStatus.Ready, 1), f.Ask(a).Folders[0]);
+                slowest = one.Elapsed > slowest ? one.Elapsed : slowest;
+                served++;
+            }
+
+            File.WriteAllText(Path.Combine(f.Root, "stop"), string.Empty);
+            PipeTests.Until(() => File.Exists(result));
+        }
+        catch
+        {
+            string output = Path.Combine(f.Root, "output");
+            Console.WriteLine($"    note: served {served}, slowest {slowest}; helper: {(File.Exists(output) ? new StreamReader(new FileStream(output, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)).ReadToEnd() : "no output")}");
+            throw;
+        }
+        finally
+        {
+            _ = ServiceProgramTests.Run("schtasks.exe", "/end", "/tn", task);
+            _ = ServiceProgramTests.Run("schtasks.exe", "/delete", "/tn", task, "/f");
+        }
+
+        // The flood was real: another session, far more connections than allowed, and its own user was cut off.
+        long[] numbers = [.. File.ReadAllText(result).Split(' ').Select(long.Parse)];
+        Console.WriteLine($"    note: served {served} times, slowest {slowest.TotalMilliseconds:F0} ms, during {numbers[1]} connections from session {numbers[0]} ({numbers[2]} of its own questions refused, {numbers[3]} answered)");
+        using var me = Process.GetCurrentProcess();
+        Check.True(numbers[0] != me.SessionId && numbers[1] > new PipeServerOptions().MaxConnections && numbers[2] > 0);
+        Check.True(served > 20 && slowest < TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>The helper: floods the pipe as the ordinary user until told to stop.</summary>
+    public static int Flood(string pipe, string folder)
+    {
+        _password = File.ReadAllText(Path.Combine(folder, "password"));
+        long connections = 0;
+        long refused = 0;
+        long answered = 0;
+        var clock = Stopwatch.StartNew();
+        while (!File.Exists(Path.Combine(folder, "stop")) && clock.Elapsed < TimeSpan.FromMinutes(1))
+        {
+            _ = As(Interactive, () =>
+            {
+                var held = new List<FolderSizeClient>();
+                for (int i = 0; i < 100; i++)
+                {
+                    try
+                    {
+                        held.Add(FolderSizeClient.Connect(TimeSpan.FromMilliseconds(200), pipe));
+                        connections++;
+                    }
+                    catch (Win32Exception)
+                    {
+                    }
+                }
+
+                try
+                {
+                    Reply reply = Fixture.Wait(FolderSizeClient.Connect(TimeSpan.FromSeconds(1), pipe).GetFolderSizesAsync([Path.Combine(folder, "a")], CancellationToken.None));
+                    _ = reply.Status == ReplyStatus.Ok ? answered++ : refused++;
+                }
+                catch (Exception e) when (e is IOException or Win32Exception)
+                {
+                    refused++;
+                }
+
+                Thread.Sleep(500);
+                foreach (FolderSizeClient client in held)
+                {
+                    client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+
+                return 0;
+            });
+            File.WriteAllText(Path.Combine(folder, "started"), string.Empty);
+        }
+
+        using var me = Process.GetCurrentProcess();
+        string result = Path.Combine(folder, "result");
+        File.WriteAllText(result + ".new", $"{me.SessionId} {connections} {refused} {answered}");
+        File.Move(result + ".new", result);
+        return 0;
+    }
+
+    private static void AnonymousIsKeptOut()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        Check.Equal(ReplyStatus.Ok, f.Ask(@"C:\").Status); // Works for this user, and loads all that is needed.
+        int error = 0;
+        string? user = null;
+        if (!ImpersonateAnonymousToken(ServiceNative.GetCurrentThread()))
+        {
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
+
+        try
+        {
+            user = Caller.OfCurrentThread().UserSid;
+            _ = f.Connect();
+        }
+        catch (Win32Exception e)
+        {
+            error = e.NativeErrorCode;
+        }
+        finally
+        {
+            Check.True(ServiceNative.RevertToSelf());
+        }
+
+        Check.Equal("S-1-5-7", user);
+        Check.Equal(5, error); // Access denied, by the pipe itself.
+    }
+
+    private static void AppContainerIsKeptOut()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        Check.Equal(ReplyStatus.Ok, f.Ask(@"C:\").Status); // The same user outside the container.
+        using var container = new AppContainer();
+        WindowsIdentity.RunImpersonated(container.Token, () =>
+        {
+            Caller caller = Caller.OfCurrentThread();
+            Check.True(caller is { IsSandboxed: true, CanImpersonate: true } && !caller.MaySeeTotals(showToEveryone: true) && !caller.MaySeeStatus);
+            try
+            {
+                _ = f.Connect();
+            }
+            catch (Win32Exception e)
+            {
+                Check.Equal(5, e.NativeErrorCode);
+                return;
+            }
+
+            throw new CheckFailedException("A sandboxed program reached the pipe.");
+        });
     }
 
     // While the user asks, the folder is replaced by a junction to one they may not list, and back.
@@ -414,6 +577,10 @@ internal static partial class SecondUserTests
             }
         }
     }
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ImpersonateAnonymousToken(IntPtr thread);
 
     [LibraryImport("kernel32.dll", EntryPoint = "DefineDosDeviceW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]

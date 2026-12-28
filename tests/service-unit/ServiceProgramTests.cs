@@ -372,7 +372,7 @@ internal static partial class ServiceProgramTests
         Check.True(code == 0, $"{file} {string.Join(' ', arguments)} ended with {code}: {output}");
     }
 
-    private static int Run(string file, params string[] arguments) => Run(file, out _, arguments);
+    internal static int Run(string file, params string[] arguments) => Run(file, out _, arguments);
 
     private static int Run(string file, out string output, params string[] arguments)
     {

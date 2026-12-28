@@ -101,3 +101,133 @@ internal sealed class VirtualDisk : IDisposable
         }
     }
 }
+
+/// <summary>The token of a program in an app container, the sandbox of Store apps and browsers.</summary>
+internal sealed unsafe partial class AppContainer : IDisposable
+{
+    private const string Name = "FolderSize.Test";
+
+    public AppContainer()
+    {
+        Marshal.ThrowExceptionForHR(CreateAppContainerProfile(Name, Name, Name, null, 0, out IntPtr sid));
+        try
+        {
+            Token = TokenOfProgramIn(sid);
+        }
+        catch
+        {
+            _ = DeleteAppContainerProfile(Name);
+            throw;
+        }
+        finally
+        {
+            _ = FreeSid(sid);
+        }
+    }
+
+    public SafeAccessTokenHandle Token { get; }
+
+    public void Dispose()
+    {
+        Token.Dispose();
+        _ = DeleteAppContainerProfile(Name);
+    }
+
+    // Starts a program there without letting it run, copies its token and ends it.
+    private static SafeAccessTokenHandle TokenOfProgramIn(IntPtr container)
+    {
+        const nuint securityCapabilities = 0x20009;
+        const uint suspendedExtended = 0x4 | 0x0008_0000;
+        const uint queryDuplicateImpersonate = 0x8 | 0x2 | 0x4;
+        const int impersonationLevel = 2;
+        const int impersonationToken = 2;
+        nuint size = 0;
+        _ = InitializeProcThreadAttributeList(null, 1, 0, ref size);
+        void* attributes = NativeMemory.AllocZeroed(size);
+        try
+        {
+            // SECURITY_CAPABILITIES: the container, then no capabilities.
+            IntPtr* capabilities = stackalloc IntPtr[3];
+            capabilities[0] = container;
+            capabilities[1] = 0;
+            capabilities[2] = 0;
+            Check(InitializeProcThreadAttributeList(attributes, 1, 0, ref size));
+            Check(UpdateProcThreadAttribute(attributes, 0, securityCapabilities, capabilities, (nuint)(3 * sizeof(IntPtr)), null, null));
+
+            // STARTUPINFOEXW: its size first, the attribute list last.
+            const int startupSize = 112;
+            byte* startup = stackalloc byte[startupSize];
+            new Span<byte>(startup, startupSize).Clear();
+            *(int*)startup = startupSize;
+            *(void**)(startup + 104) = attributes;
+            IntPtr* process = stackalloc IntPtr[3]; // The process, its thread, and their numbers.
+            Check(CreateProcess(Path.Combine(Environment.SystemDirectory, "cmd.exe"), null, null, null, false, suspendedExtended, null, null, startup, process));
+            try
+            {
+                Check(OpenProcessToken(process[0], queryDuplicateImpersonate, out SafeAccessTokenHandle primary));
+                using (primary)
+                {
+                    Check(DuplicateTokenEx(primary, queryDuplicateImpersonate, null, impersonationLevel, impersonationToken, out SafeAccessTokenHandle token));
+                    return token;
+                }
+            }
+            finally
+            {
+                _ = TerminateProcess(process[0], 0);
+                _ = CloseHandle(process[1]);
+                _ = CloseHandle(process[0]);
+            }
+        }
+        finally
+        {
+            NativeMemory.Free(attributes);
+        }
+
+        static void Check(bool success)
+        {
+            if (!success)
+            {
+                throw new Win32Exception(Marshal.GetLastPInvokeError());
+            }
+        }
+    }
+
+    [LibraryImport("userenv.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int CreateAppContainerProfile(string name, string displayName, string description, void* capabilities, uint count, out IntPtr sid);
+
+    [LibraryImport("userenv.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int DeleteAppContainerProfile(string name);
+
+    [LibraryImport("advapi32.dll")]
+    private static partial IntPtr FreeSid(IntPtr sid);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool InitializeProcThreadAttributeList(void* list, uint count, uint flags, ref nuint size);
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool UpdateProcThreadAttribute(void* list, uint flags, nuint attribute, void* value, nuint size, void* previous, nuint* returned);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateProcessW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CreateProcess(
+        string program, char* commandLine, void* processSecurity, void* threadSecurity, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+        uint flags, void* environment, string? directory, void* startup, void* process);
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool TerminateProcess(IntPtr process, uint code);
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseHandle(IntPtr handle);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool OpenProcessToken(IntPtr process, uint access, out SafeAccessTokenHandle token);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DuplicateTokenEx(SafeAccessTokenHandle token, uint access, void* security, int level, int type, out SafeAccessTokenHandle copy);
+}

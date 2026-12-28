@@ -12,6 +12,11 @@ internal static class TestRunner
 {
     public static int Main(string[] args)
     {
+        if (args is ["--flood", string pipe, string folder])
+        {
+            return SecondUserTests.Flood(pipe, folder); // Started by FloodFromAnotherSessionDoesNotStopOthers.
+        }
+
         bool withTestUser = args.Contains("--with-test-user");
         int at = Array.IndexOf(args, "--with-service");
         string? program = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
