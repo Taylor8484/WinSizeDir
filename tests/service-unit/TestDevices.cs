@@ -84,7 +84,7 @@ internal sealed class VirtualDisk : IDisposable
     {
         const uint diskPerformance = 0x0007_0020;
         const int size = 88;
-        using SafeFileHandle volume = HeldFolder.CreateFile($@"\.\{_letter}:", 0, 3, 0, 3 /* OPEN_EXISTING */, 0, 0);
+        using SafeFileHandle volume = HeldFolder.CreateFile($@"\\.\{_letter}:", 0, 3, 0, 3 /* OPEN_EXISTING */, 0, 0);
         long* counters = stackalloc long[size / sizeof(long)];
         uint returned;
         return !volume.IsInvalid && HeldFolder.DeviceIoControl(volume, diskPerformance, null, 0, counters, size, &returned, null)

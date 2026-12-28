@@ -52,6 +52,7 @@ internal sealed class Fixture : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly PipeServer _server;
     private readonly Task _run;
+    private bool _disposed;
 
     public Fixture(PipeServerOptions? limits = null)
     {
@@ -113,6 +114,12 @@ internal sealed class Fixture : IDisposable
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return; // A test may stop the server itself.
+        }
+
+        _disposed = true;
         _stop.Cancel();
         _run.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
         _server.DisposeAsync().AsTask().GetAwaiter().GetResult();
