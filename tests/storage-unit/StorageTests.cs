@@ -365,10 +365,14 @@ internal static class StoreTests
         model.Populate(50, 400);
         var dir = new IndexDirectory(temp.Path, "vol");
         using IndexStore store = IndexStore.Open(dir.PathOf(Helpers.BuildAndPublish(dir, model)));
+        int quiet = 0;
         for (int step = 1; step <= 600; step++)
         {
             List<ulong> touched = model.Mutate();
-            store.Apply(touched.Select(model.StateOf).ToList(), step);
+            Dictionary<ulong, (Int128, long, long)> before = Shown(store, model);
+            ApplyResult r = store.Apply(touched.Select(model.StateOf).ToList(), step);
+            Check.Equal(Shown(store, model).Any(d => !before.TryGetValue(d.Key, out (Int128, long, long) old) || old != d.Value), r.SizesChanged);
+            quiet += r.SizesChanged ? 0 : 1;
             if (step % 50 == 0)
             {
                 Helpers.CheckAgainstModel(store, model);
@@ -377,7 +381,11 @@ internal static class StoreTests
         }
 
         Helpers.CheckAgainstModel(store, model);
+        Check.True(quiet is > 20 and < 580, $"{quiet}"); // Both kinds were seen.
     }
+
+    private static Dictionary<ulong, (Int128 Logical, long Unknown, long Failed)> Shown(IndexStore store, Model model) =>
+        model.AllDirectories().Where(d => store.GetTotals(d) is not null).ToDictionary(d => d, d => store.GetTotals(d)!.Value is var t ? (t.Logical, t.UnknownLogical, t.Failed) : default);
 
     private static void ApplyingTwiceChangesNothing()
     {
@@ -390,13 +398,13 @@ internal static class StoreTests
         {
             var states = model.Mutate().Select(model.StateOf).ToList();
             store.Apply(states, step);
-            store.Apply(states, step);
+            Check.True(!store.Apply(states, step).SizesChanged);
         }
 
         Helpers.CheckAgainstModel(store, model);
 
         // Re-applying the state of every object, unchanged, changes nothing either.
-        store.Apply(model.Files.Keys.Concat(model.Directories.Keys).Select(model.StateOf).ToList(), 1000);
+        Check.True(!store.Apply(model.Files.Keys.Concat(model.Directories.Keys).Select(model.StateOf).ToList(), 1000).SizesChanged);
         Helpers.CheckAgainstModel(store, model);
     }
 

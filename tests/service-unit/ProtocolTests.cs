@@ -19,6 +19,7 @@ internal static class ProtocolTests
         yield return (nameof(RepliesRoundTrip), RepliesRoundTrip);
         yield return (nameof(StatusRoundTrips), StatusRoundTrips);
         yield return (nameof(RebuildRoundTrips), RebuildRoundTrips);
+        yield return (nameof(WaitRoundTrips), WaitRoundTrips);
         yield return (nameof(DamagedStatusRepliesAreRefused), DamagedStatusRepliesAreRefused);
         yield return (nameof(RequestLimitsHold), RequestLimitsHold);
         yield return (nameof(DamagedRequestsAreRefused), DamagedRequestsAreRefused);
@@ -91,6 +92,38 @@ internal static class ProtocolTests
         Check.Throws<InvalidDataException>(() => Protocol.DecodeReply(Body(Protocol.EncodeRebuildReply(8, true))));
     }
 
+    private static void WaitRoundTrips()
+    {
+        byte[] request = Protocol.EncodeWaitRequest(5, ['T', 'A', 'Z', 'T']);
+        Check.Equal(ReplyStatus.Ok, Protocol.DecodeRequest(Body(request), out uint id, out Operation operation, out string[] folders));
+        Check.True(id == 5 && operation == Operation.WaitForChange && folders.SequenceEqual([@"A:\", @"T:\", @"Z:\"]));
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest([.. Body(request), 0], out _, out _, out _));
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(request)[..^1], out _, out _, out _));
+        Check.Throws<ArgumentOutOfRangeException>(() => Protocol.EncodeWaitRequest(5, []));
+        Check.Throws<ArgumentOutOfRangeException>(() => Protocol.EncodeWaitRequest(5, ['t']));
+        for (int bit = 0; bit < 32; bit++)
+        {
+            byte[] changed = [.. request.AsSpan(0, request.Length - 4), .. BitConverter.GetBytes(1u << bit)];
+            Check.Equal(bit < 26 ? ReplyStatus.Ok : ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(changed), out _, out _, out _));
+        }
+
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest([.. Body(request)[..^4], 0, 0, 0, 0], out _, out _, out _));
+
+        ChangeReply reply = Protocol.DecodeWaitReply(Body(Protocol.EncodeWaitReply(6, ['Z', 'A'])), out id);
+        Check.True(id == 6 && reply.Status == ReplyStatus.Ok && reply.Drives.SequenceEqual(['A', 'Z']));
+        Check.True(Protocol.DecodeWaitReply(Body(Protocol.EncodeWaitReply(6, [])), out _) is { Status: ReplyStatus.Ok, Drives.Count: 0 });
+        Check.True(Protocol.DecodeWaitReply(Body(Protocol.EncodeReply(8, ReplyStatus.NotPermitted, [])), out id) is { Status: ReplyStatus.NotPermitted, Drives.Count: 0 } && id == 8);
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeWaitReply(Body(Protocol.EncodeReply(8, ReplyStatus.Ok, [])), out _));
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeWaitReply(Body(Protocol.EncodeRebuildReply(8, true)), out _));
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeRebuildReply(Body(Protocol.EncodeWaitReply(8, ['A'])), out _));
+        byte[] unknown = Protocol.EncodeWaitReply(6, ['A']);
+        unknown[^1] = 4; // The 27th drive.
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeWaitReply(Body(unknown), out _));
+        unknown[^1] = 0;
+        unknown[^5] = 1; // Must be zero.
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeWaitReply(Body(unknown), out _));
+    }
+
     private static void DamagedStatusRepliesAreRefused()
     {
         byte[] good = Protocol.EncodeStatusReply(3, false, [new('C', VolumeStatus.Ready, 0), new('D', VolumeStatus.Unavailable, VolumeProblem.NoJournal)]);
@@ -153,7 +186,13 @@ internal static class ProtocolTests
             }
 
             ReplyStatus status = Protocol.DecodeRequest(bad.AsSpan(4, random.Next(bad.Length - 3)), out _, out Operation asked, out string[] folders);
-            Check.True((status == ReplyStatus.Ok) == (asked != Operation.None) && (asked == Operation.GetFolderSizes) == (folders.Length > 0) && folders.Sum(f => 2 + (2 * f.Length)) <= bad.Length);
+            Check.Equal(status == ReplyStatus.Ok, asked != Operation.None);
+            Check.True(asked switch
+            {
+                Operation.None or Operation.GetStatus => folders.Length == 0,
+                Operation.GetFolderSizes => folders.Length > 0 && folders.Sum(f => 2 + (2 * f.Length)) <= bad.Length,
+                _ => folders.Length is > 0 and <= 26 && folders.All(f => f is [>= 'A' and <= 'Z', ':', '\\']), // Drives.
+            });
         }
     }
 

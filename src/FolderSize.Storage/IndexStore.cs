@@ -30,7 +30,8 @@ public readonly record struct PendingItem(ulong Reference, ulong Parent, long At
 /// <param name="UnattachedLinks">Links whose parent is not a known directory; stored, but they count nowhere.</param>
 /// <param name="OrphanedEntries">Entries left under a directory whose deletion was applied.</param>
 /// <param name="Deferred">Directory states not applied in this batch and kept pending: an impossible name count, or a move that waits for an unresolved directory.</param>
-public readonly record struct ApplyResult(long States, long TotalsRowsUpdated, long UnattachedLinks, long OrphanedEntries, long Deferred);
+/// <param name="SizesChanged">Whether any directory now shows another logical size, or is new.</param>
+public readonly record struct ApplyResult(long States, long TotalsRowsUpdated, long UnattachedLinks, long OrphanedEntries, long Deferred, bool SizesChanged);
 
 /// <summary>
 /// A published index of one volume, opened by its single writer. <see cref="Apply"/> is the
@@ -327,7 +328,7 @@ public sealed class IndexStore : IDisposable
 
         Sqlite.SetMeta(_db, Schema.Keys.Checkpoint, Sqlite.Text(checkpoint), tx);
         tx.Commit();
-        return new ApplyResult(states.Count, run.TotalsUpdated, run.Unattached, run.Orphaned, deferred.Count);
+        return new ApplyResult(states.Count, run.TotalsUpdated, run.Unattached, run.Orphaned, deferred.Count, run.SizesChanged);
     }
 
     /// <inheritdoc />
@@ -338,6 +339,12 @@ public sealed class IndexStore : IDisposable
     /// <summary>One update transaction.</summary>
     private sealed class Run(SqliteConnection db, SqliteTransaction tx, ulong root)
     {
+        // The sum of all changes to a directory: many updates take a size away and add it again.
+        private readonly Dictionary<ulong, Totals> _net = [];
+        private bool _newDirectory;
+
+        public bool SizesChanged => _newDirectory || _net.Values.Any(t => t.Logical != 0 || t.UnknownLogical != 0 || t.Failed != 0);
+
         public long TotalsUpdated { get; private set; }
 
         public long Unattached { get; private set; }
@@ -401,6 +408,7 @@ public sealed class IndexStore : IDisposable
                     t.ExecuteNonQuery();
                 }
 
+                _newDirectory = true;
                 ReplaceLinks(s.Reference, s.Links);
                 Propagate(link.Parent, adopted);
                 return true;
@@ -580,6 +588,7 @@ public sealed class IndexStore : IDisposable
                 }
 
                 TotalsUpdated++;
+                _net[d] = _net.GetValueOrDefault(d) + delta;
                 if (d == root || ParentOf(d) is not ulong p)
                 {
                     return;

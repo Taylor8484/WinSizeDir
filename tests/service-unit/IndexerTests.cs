@@ -22,6 +22,7 @@ internal static class IndexerTests
     {
         yield return (nameof(FullDiskGivesNoWrongSizes), OnDisks(throwawayMachine, FullDiskGivesNoWrongSizes));
         yield return (nameof(StopsBeforeTheDiskIsFull), OnDisks(throwawayMachine, StopsBeforeTheDiskIsFull));
+        yield return (nameof(OnlyChangedSizesAreReported), OnDisks(throwawayMachine, OnlyChangedSizesAreReported));
         yield return (nameof(RebuildReplacesTheIndex), OnDisks(throwawayMachine, RebuildReplacesTheIndex));
         yield return (nameof(IndexTooBigForTheDiskIsNotRetriedConstantly), OnDisks(throwawayMachine, IndexTooBigForTheDiskIsNotRetriedConstantly));
     }
@@ -36,6 +37,62 @@ internal static class IndexerTests
 
         body();
     });
+
+    // Changes that alter no folder's size must not wake anyone (ADR-012).
+    private static void OnlyChangedSizesAreReported()
+    {
+        using var data = new VirtualDisk('T', 256);
+        data.CreateJournal();
+        string folder = Directory.CreateDirectory(data.Root + "some").FullName;
+        string file = Path.Combine(folder, "file");
+        File.WriteAllBytes(file, new byte[100]);
+        FolderIdentity id = IdentityOf(folder);
+        string index = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "foldersize-test-" + Guid.NewGuid().ToString("N"));
+        var indexer = new VolumeIndexer(data.Root, index, service: null);
+        int reports = 0;
+        long bytesAtReport = -1;
+        indexer.SizesChanged += () =>
+        {
+            Volatile.Write(ref bytesAtReport, indexer.Find(id).Bytes); // The new size must be there already.
+            Interlocked.Increment(ref reports);
+        };
+        void Expect(int count, long bytes, Action change)
+        {
+            Volatile.Write(ref reports, 0);
+            change();
+            if (count > 0)
+            {
+                PipeTests.Until(() => Volatile.Read(ref reports) > 0 && Volatile.Read(ref bytesAtReport) == bytes);
+            }
+
+            Thread.Sleep(1500); // More than a batch takes.
+            Check.True((Volatile.Read(ref reports) > 0) == (count > 0), $"{reports} reports, {bytes} bytes");
+            Check.Equal(new FolderAnswer(FolderStatus.Ready, bytes), indexer.Find(id));
+        }
+
+        try
+        {
+            Running(indexer, () =>
+            {
+                PipeTests.Until(() => indexer.State == VolumeState.Ready && Volatile.Read(ref reports) == 1); // It starts to give sizes.
+                Expect(1, 150, () => File.WriteAllBytes(file, new byte[150]));
+                Expect(0, 150, () =>
+                {
+                    using FileStream same = File.OpenWrite(file);
+                    same.WriteByte(1); // Other content, the same size.
+                });
+                Expect(0, 150, () => File.Move(file, file + "2"));
+                Expect(0, 150, () => File.SetLastWriteTimeUtc(file + "2", DateTime.UnixEpoch));
+                Expect(1, 150, () => Directory.CreateDirectory(folder + "\\new")); // It has a size to show now.
+                Expect(1, 0, () => File.Delete(file + "2"));
+                Expect(1, 0, indexer.Rebuild);
+            });
+        }
+        finally
+        {
+            Directory.Delete(index, recursive: true);
+        }
+    }
 
     // The index is made wrong behind the service's back; asking for a rebuild has to repair it.
     private static void RebuildReplacesTheIndex()

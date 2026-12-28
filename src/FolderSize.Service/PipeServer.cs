@@ -4,6 +4,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
@@ -44,6 +45,15 @@ public sealed class PipeServerOptions
 
     /// <summary>Most requests of one user with folders still being opened, those already answered included.</summary>
     public int MaxLookupsPerUser { get; init; } = 8;
+
+    /// <summary>Most connections of one user that wait for changes, on top of the others.</summary>
+    public int MaxWaitsPerUser { get; init; } = 4;
+
+    /// <summary>After this long without a change a wait is answered with none.</summary>
+    public TimeSpan WaitLimit { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How often the setting is read again during a wait.</summary>
+    public TimeSpan SettingInterval { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Opens a folder as the caller; replaced in tests.</summary>
     internal Func<string, SafeFileHandle?> OpenFolder { get; init; } = Folders.Open;
@@ -250,9 +260,34 @@ public sealed class PipeServer : IAsyncDisposable
         return true;
     }
 
+    // A waiting connection is counted apart, so that waiting does not use up a user's requests.
+    private bool HoldWait(string user, List<string> held)
+    {
+        string key = "waits " + user;
+        if (held.Contains(key))
+        {
+            return true;
+        }
+
+        if (!_connections.TryTake(key, _options.MaxWaitsPerUser))
+        {
+            return false;
+        }
+
+        foreach (string counted in held)
+        {
+            _connections.Release(counted);
+        }
+
+        held.Clear();
+        held.Add(key);
+        return true;
+    }
+
     private async Task ConverseAsync(NamedPipeServerStream pipe, List<string> held, CancellationToken stop)
     {
         string? user = null;
+        long[] seen = DriveChanges.NothingSeen();
         while (true)
         {
             using var time = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -295,6 +330,16 @@ public sealed class PipeServer : IAsyncDisposable
                     {
                         answers = await AnswerAsync(pipe, user, folders).ConfigureAwait(false);
                     }
+                    else if (operation == Operation.WaitForChange && sizes)
+                    {
+                        time.CancelAfter(Timeout.InfiniteTimeSpan); // The wait has its own limit.
+                        status = HoldWait(user, held) ? ReplyStatus.Ok : ReplyStatus.Busy;
+                        if (status == ReplyStatus.Ok)
+                        {
+                            (status, IReadOnlyList<char> changed) = await WaitAsync(pipe, caller, [.. folders.Select(f => f[0])], seen, stop).ConfigureAwait(false);
+                            report = status == ReplyStatus.Ok ? Protocol.EncodeWaitReply(id, changed) : null;
+                        }
+                    }
                     else
                     {
                         status = ReplyStatus.NotPermitted;
@@ -312,6 +357,57 @@ public sealed class PipeServer : IAsyncDisposable
                 return;
             }
         }
+    }
+
+    /// <summary>Waits for a change on any of the drives (ADR-012), while the caller may see sizes and is there.</summary>
+    private async Task<(ReplyStatus Status, IReadOnlyList<char> Changed)> WaitAsync(
+        NamedPipeServerStream pipe, Caller caller, char[] drives, long[] seen, CancellationToken stop)
+    {
+        drives = [.. drives.Intersect(_totals.Report().Select(v => v.Letter))];
+        if (drives.Length == 0)
+        {
+            return (ReplyStatus.NotIndexed, []);
+        }
+
+        // Nothing may arrive during a wait, so this read ends only when the client is gone or
+        // breaks the protocol.
+        using var end = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        Task<int> gone = pipe.ReadAsync(new byte[1], end.Token).AsTask();
+        (ReplyStatus Status, IReadOnlyList<char> Changed) result;
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            // Who the caller is cannot change during a request, but the setting can (P15).
+            if (!caller.MaySeeTotals(_showToEveryone()))
+            {
+                result = (ReplyStatus.NotPermitted, []);
+                break;
+            }
+
+            IReadOnlyList<char> changed = _totals.Changes.Since(drives, seen, out Task signal, out TimeSpan? due);
+            TimeSpan left = _options.WaitLimit - clock.Elapsed;
+            if (changed.Count > 0 || left <= TimeSpan.Zero || gone.IsCompleted)
+            {
+                result = (ReplyStatus.Ok, changed);
+                break;
+            }
+
+            left = left < _options.SettingInterval ? left : _options.SettingInterval;
+            left = due < left ? due.Value : left;
+            await Task.WhenAny(signal, gone, Task.Delay(left + TimeSpan.FromMilliseconds(1), end.Token)).ConfigureAwait(false);
+        }
+
+        await end.CancelAsync().ConfigureAwait(false);
+        try
+        {
+            _ = await gone.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        {
+            return result;
+        }
+
+        throw new InvalidDataException("The client left or sent something during a wait.");
     }
 
     private async Task<FolderAnswer[]> AnswerAsync(NamedPipeServerStream pipe, string user, string[] folders)

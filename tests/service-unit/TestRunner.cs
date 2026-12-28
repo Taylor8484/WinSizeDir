@@ -17,6 +17,11 @@ internal static class TestRunner
             return SecondUserTests.Flood(pipe, folder); // Started by FloodFromAnotherSessionDoesNotStopOthers.
         }
 
+        if (args is ["--measure-writes"])
+        {
+            return WriteMeasurement.Run(TimeSpan.FromSeconds(60)); // Not a test: it reports, on a throwaway machine.
+        }
+
         bool withTestUser = args.Contains("--with-test-user");
         int at = Array.IndexOf(args, "--with-service");
         string? program = at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
@@ -26,6 +31,7 @@ internal static class TestRunner
         tests.AddRange(ProtocolTests.All());
         tests.AddRange(PolicyTests.All());
         tests.AddRange(PipeTests.All());
+        tests.AddRange(ChangeTests.All(withTestUser));
         tests.AddRange(CliTests.All());
         tests.AddRange(SecondUserTests.All(withTestUser));
         tests.AddRange(IndexerTests.All(withTestUser));

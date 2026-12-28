@@ -27,6 +27,9 @@ public interface IFolderTotals
     /// <param name="letter">The drive letter, in capitals.</param>
     /// <returns>False when the volume is not one there should be totals for.</returns>
     bool Rebuild(char letter);
+
+    /// <summary>Told whenever a volume's sizes change, or it starts or stops giving them.</summary>
+    DriveChanges Changes { get; }
 }
 
 /// <summary>A folder, by identity.</summary>

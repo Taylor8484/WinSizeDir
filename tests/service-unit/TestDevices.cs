@@ -48,11 +48,11 @@ internal sealed unsafe partial class HeldFolder : IDisposable
     }
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    private static partial SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    internal static partial SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool DeviceIoControl(
+    internal static partial bool DeviceIoControl(
         SafeFileHandle device, uint code, void* input, uint inputSize, void* output, uint outputSize, uint* returned, void* overlapped);
 }
 
@@ -78,6 +78,19 @@ internal sealed class VirtualDisk : IDisposable
     }
 
     public string Root => _letter + @":\";
+
+    /// <summary>All bytes written to the drive since some moment, the file system's own included.</summary>
+    public unsafe long BytesWritten()
+    {
+        const uint diskPerformance = 0x0007_0020;
+        const int size = 88;
+        using SafeFileHandle volume = HeldFolder.CreateFile($@"\.\{_letter}:", 0, 3, 0, 3 /* OPEN_EXISTING */, 0, 0);
+        long* counters = stackalloc long[size / sizeof(long)];
+        uint returned;
+        return !volume.IsInvalid && HeldFolder.DeviceIoControl(volume, diskPerformance, null, 0, counters, size, &returned, null)
+            ? counters[1]
+            : throw new Win32Exception(Marshal.GetLastPInvokeError());
+    }
 
     public void CreateJournal() => ServiceProgramTests.Must("fsutil.exe", "usn", "createjournal", _letter + ":", "m=4194304", "a=1048576");
 

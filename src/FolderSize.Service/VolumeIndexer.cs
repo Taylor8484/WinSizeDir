@@ -63,6 +63,9 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
     /// <summary>Raised when the state changes, with the error that caused it if there was one. Do not log an error's message: it could hold a name.</summary>
     public event Action<VolumeState, Exception?>? Changed;
 
+    /// <summary>Raised after a folder's size has changed, and after the volume starts or stops giving sizes.</summary>
+    public event Action? SizesChanged;
+
     /// <summary>Raised when a rebuild has been asked for and accepted.</summary>
     public event Action? RebuildAsked;
 
@@ -152,6 +155,7 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         if (hide)
         {
             Changed?.Invoke(VolumeState.Building, null);
+            SizesChanged?.Invoke();
         }
     }
 
@@ -341,7 +345,14 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         string path = indexes.PathOf(indexes.Current() ?? throw new InvalidDataException("The index just published is missing."));
         using IndexStore store = IndexStore.Open(path);
         using var monitor = new JournalMonitor(root, store, new FileLayoutProvider(), options);
-        monitor.BatchApplied += (_, _) => checkSpace(); // Many large batches can fit between two ticks of the timer.
+        monitor.BatchApplied += (_, batch) =>
+        {
+            checkSpace(); // Many large batches can fit between two ticks of the timer.
+            if (batch.SizesChanged && State == VolumeState.Ready)
+            {
+                SizesChanged?.Invoke();
+            }
+        };
         monitor.CatchUp(checkpointOverride: null, cancellationToken);
         IndexQuery query = IndexQuery.Open(path);
         lock (_lock)
@@ -358,6 +369,7 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         }
 
         Changed?.Invoke(VolumeState.Ready, null);
+        SizesChanged?.Invoke();
         monitor.Run(cancellationToken);
     }
 
@@ -380,9 +392,11 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
     private void Set(VolumeState state, IndexQuery? index, Exception? error)
     {
         bool changed;
+        bool gaveSizes;
         lock (_lock)
         {
             changed = _state != state;
+            gaveSizes = _state == VolumeState.Ready;
             _state = state;
             _problem = ProblemOf(error);
             _index?.Dispose();
@@ -393,20 +407,42 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         {
             Changed?.Invoke(state, error);
         }
+
+        if (changed && gaveSizes)
+        {
+            SizesChanged?.Invoke();
+        }
     }
 }
 
 /// <summary>Several volumes as one source of totals.</summary>
-/// <param name="volumes">The volumes' indexers.</param>
-public sealed class IndexedVolumes(IReadOnlyList<VolumeIndexer> volumes) : IFolderTotals
+public sealed class IndexedVolumes : IFolderTotals
 {
+    private readonly IReadOnlyList<VolumeIndexer> _volumes;
+
+    /// <summary>Follows the volumes from now on; none may be running yet.</summary>
+    /// <param name="volumes">The volumes' indexers.</param>
+    public IndexedVolumes(IReadOnlyList<VolumeIndexer> volumes)
+    {
+        ArgumentNullException.ThrowIfNull(volumes);
+        _volumes = volumes;
+        foreach (VolumeIndexer volume in volumes)
+        {
+            char letter = volume.Report.Letter;
+            volume.SizesChanged += () => Changes.Report(letter);
+        }
+    }
+
     /// <inheritdoc />
-    public IReadOnlyList<VolumeReport> Report() => [.. volumes.Select(v => v.Report)];
+    public DriveChanges Changes { get; } = new(DriveChanges.DefaultInterval);
+
+    /// <inheritdoc />
+    public IReadOnlyList<VolumeReport> Report() => [.. _volumes.Select(v => v.Report)];
 
     /// <inheritdoc />
     public bool Rebuild(char letter)
     {
-        VolumeIndexer? volume = volumes.FirstOrDefault(v => v.Report.Letter == letter);
+        VolumeIndexer? volume = _volumes.FirstOrDefault(v => v.Report.Letter == letter);
         volume?.Rebuild();
         return volume is not null;
     }
@@ -414,7 +450,7 @@ public sealed class IndexedVolumes(IReadOnlyList<VolumeIndexer> volumes) : IFold
     /// <inheritdoc />
     public FolderAnswer Find(FolderIdentity folder)
     {
-        foreach (VolumeIndexer volume in volumes)
+        foreach (VolumeIndexer volume in _volumes)
         {
             FolderAnswer answer = volume.Find(folder);
             if (answer.Status != FolderStatus.NotAvailable)

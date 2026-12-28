@@ -77,7 +77,7 @@ internal static partial class SecondUserTests
     });
 
     // Both accounts have the same password; each exists only while the body runs.
-    private static Action WithTwoUsers(bool allowed, Action body) => WithUser(allowed, () =>
+    internal static Action WithTwoUsers(bool allowed, Action body) => WithUser(allowed, () =>
     {
         Net("user", OtherUserName, _password!, "/add");
         try
@@ -101,7 +101,7 @@ internal static partial class SecondUserTests
 
     internal static T As<T>(int logonType, Func<T> body) => As(UserName, logonType, body);
 
-    private static T AsOther<T>(Func<T> body) => As(OtherUserName, Interactive, body);
+    internal static T AsOther<T>(Func<T> body) => As(OtherUserName, Interactive, body);
 
     private static T As<T>(string user, int logonType, Func<T> body)
     {

@@ -64,6 +64,7 @@ internal static partial class ServiceProgramTests
             Step("answers from a new index", AnswersFromNewIndex);
             Step("runs with the reduced identity", RunsWithReducedIdentity);
             Step("follows changes", FollowsChanges);
+            Step("tells who waits about a change", TellsWhoWaits);
             Step("answers the command-line tool", () => AnswersTool(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
             Step("applies the setting and the folder check", AppliesSettingAndFolderCheck);
             Step("follows the tool's setting", () => FollowsToolsSetting(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
@@ -159,6 +160,30 @@ internal static partial class ServiceProgramTests
         WaitFor(Root + "empty", new(FolderStatus.Ready, 3000));
         Directory.CreateDirectory(Root + "later");
         WaitFor(Root + "later", new(FolderStatus.Ready, 0));
+    }
+
+    private static void TellsWhoWaits()
+    {
+        FolderSizeClient client = FolderSizeClient.Connect(TimeSpan.FromSeconds(5));
+        ChangeReply Wait(char drive) => client.WaitForChangeAsync([drive], CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(70)).GetAwaiter().GetResult();
+        Check.Equal(ReplyStatus.NotIndexed, Wait('C').Status);
+        Check.True(Wait(Letter[0]).Drives.SequenceEqual([Letter[0]]));
+        string file = Root + @"later\w.bin";
+        var clock = Stopwatch.StartNew();
+        for (int size = 1; size <= 3; size++)
+        {
+            File.WriteAllBytes(file, new byte[size]);
+            do
+            {
+                Check.True(Wait(Letter[0]).Drives.SequenceEqual([Letter[0]])); // Perhaps still for what came before.
+            }
+            while (Ask(Root + "later").Folders[0].Bytes != size);
+        }
+
+        Check.True(clock.Elapsed > TimeSpan.FromSeconds(9) && clock.Elapsed < TimeSpan.FromSeconds(45), clock.Elapsed.ToString()); // One every 10 seconds.
+        File.Delete(file);
+        WaitFor(Root + "later", new(FolderStatus.Ready, 0));
+        client.DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
 
     private static void AnswersTool(string tool)

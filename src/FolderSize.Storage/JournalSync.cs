@@ -43,7 +43,8 @@ public sealed class MonitorOptions
 /// <param name="Cursor">The checkpoint stored with the batch.</param>
 /// <param name="AppliedUtc">When the transaction committed.</param>
 /// <param name="AppliedReferences">The identities whose state was applied.</param>
-public sealed record BatchInfo(long Records, int Identities, int Failed, long Skipped, long Cursor, DateTime AppliedUtc, IReadOnlyList<ulong> AppliedReferences);
+/// <param name="SizesChanged">Whether any directory now shows another logical size, or is new.</param>
+public sealed record BatchInfo(long Records, int Identities, int Failed, long Skipped, long Cursor, DateTime AppliedUtc, IReadOnlyList<ulong> AppliedReferences, bool SizesChanged);
 
 /// <summary>Forwards provider records except those inside excluded directories (the index's own files).</summary>
 /// <param name="inner">The sink that receives the rest.</param>
@@ -299,9 +300,9 @@ public sealed class JournalMonitor : IDisposable
         }
 
         long stored = checkpointOverride ?? cursor;
-        _store.Apply(states, stored, failures);
+        ApplyResult applied = _store.Apply(states, stored, failures);
         _position = cursor;
-        var info = new BatchInfo(records, identities.Count, failures.Count, collector.Skipped, stored, DateTime.UtcNow, states.Select(s => s.Reference).ToList());
+        var info = new BatchInfo(records, identities.Count, failures.Count, collector.Skipped, stored, DateTime.UtcNow, states.Select(s => s.Reference).ToList(), applied.SizesChanged);
         BatchApplied?.Invoke(this, info);
         return info;
     }

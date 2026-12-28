@@ -112,6 +112,24 @@ public sealed partial class FolderSizeClient : IAsyncDisposable
         return answered == id ? status : throw new InvalidDataException("The reply does not match the request.");
     }
 
+    /// <summary>
+    /// Waits until a size on one of the drives has changed, or a drive starts or stops giving
+    /// sizes. The first wait on a connection returns every indexed drive at once: ask for all sizes then.
+    /// After a while without a change it returns none; wait again. Nothing is missed in between.
+    /// </summary>
+    /// <remarks>Takes a connection of its own, since each one answers one request at a time.</remarks>
+    /// <param name="drives">Drive letters, A to Z.</param>
+    /// <param name="cancellationToken">Ends the wait; the connection cannot be used afterwards.</param>
+    /// <returns>The drives to ask about again.</returns>
+    /// <exception cref="IOException">The connection was closed.</exception>
+    /// <exception cref="InvalidDataException">The reply is malformed.</exception>
+    public async Task<ChangeReply> WaitForChangeAsync(IReadOnlyList<char> drives, CancellationToken cancellationToken)
+    {
+        uint id = unchecked(++_lastId);
+        ChangeReply reply = Protocol.DecodeWaitReply(await AskAsync(Protocol.EncodeWaitRequest(id, drives), cancellationToken).ConfigureAwait(false), out uint answered);
+        return answered == id ? reply : throw new InvalidDataException("The reply does not match the request.");
+    }
+
     private async Task<byte[]> AskAsync(byte[] request, CancellationToken cancellationToken)
     {
         await _pipe.WriteAsync(request, cancellationToken).ConfigureAwait(false);

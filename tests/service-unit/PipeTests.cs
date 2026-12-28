@@ -41,6 +41,8 @@ internal sealed class FakeTotals : IFolderTotals
         return Volumes.Any(v => v.Letter == letter);
     }
 
+    public DriveChanges Changes { get; init; } = new(TimeSpan.FromSeconds(1));
+
     public FolderAnswer Find(FolderIdentity folder) => _folders.GetValueOrDefault(folder, new FolderAnswer(FolderStatus.NotAvailable, 0));
 }
 
@@ -65,6 +67,9 @@ internal sealed class Fixture : IDisposable
             IdleTimeout = limits.IdleTimeout,
             RequestBudget = limits.RequestBudget,
             MaxLookupsPerUser = limits.MaxLookupsPerUser,
+            MaxWaitsPerUser = limits.MaxWaitsPerUser,
+            WaitLimit = limits.WaitLimit,
+            SettingInterval = limits.SettingInterval,
             OpenFolder = limits.OpenFolder,
         });
         _server.ConnectionFailed += (_, e) => Errors.Enqueue(e);
@@ -155,7 +160,7 @@ internal static class PipeTests
         return pipe;
     }
 
-    private static bool IsClosed(PipeStream pipe)
+    internal static bool IsClosed(PipeStream pipe)
     {
         try
         {

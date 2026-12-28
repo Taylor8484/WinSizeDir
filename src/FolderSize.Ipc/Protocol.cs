@@ -4,6 +4,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,6 +25,9 @@ public enum Operation
 
     /// <summary>Throw a volume's index away and build it again. For administrators.</summary>
     Rebuild = 3,
+
+    /// <summary>Answer once a size on one of some drives has changed.</summary>
+    WaitForChange = 4,
 }
 
 /// <summary>The outcome of a whole request.</summary>
@@ -88,6 +92,11 @@ public readonly record struct FolderAnswer(FolderStatus Status, long Bytes);
 /// <param name="Folders">One answer per folder asked about when the status is Ok, otherwise empty.</param>
 public sealed record Reply(int Version, uint Id, ReplyStatus Status, IReadOnlyList<FolderAnswer> Folders);
 
+/// <summary>What a wait for changes ended with.</summary>
+/// <param name="Status">The outcome.</param>
+/// <param name="Drives">The letters of the drives to ask about again; empty when nothing changed for a while.</param>
+public sealed record ChangeReply(ReplyStatus Status, IReadOnlyList<char> Drives);
+
 /// <summary>
 /// The wire format, provisional until ADR-007 is accepted. Everything is little-endian. A
 /// message is a 4-byte length and that many bytes:
@@ -100,6 +109,8 @@ public sealed record Reply(int Version, uint Id, ReplyStatus Status, IReadOnlyLi
 ///                     then per volume: u16 letter, u16 status, u32 problem
 /// rebuild   request   u16 drive letter, A to Z
 ///           reply     u16 status, u16 zero
+/// wait      request   u32 drives, bit 0 is A
+///           reply     u16 status, u16 zero, u32 changed drives, 0 after a while without any
 /// </code>
 /// A reply whose status is not Ok ends after a count of 0, and its operation has no meaning.
 /// The first eight bytes keep their meaning in every version, so a version mismatch can be
@@ -124,6 +135,7 @@ public static class Protocol
     private const int VolumeSize = 8;
     private const int MaxVolumes = 26;
     private const uint ShowsSizes = 1;
+    private const uint AllDrives = (1u << MaxVolumes) - 1;
 
     /// <summary>Builds a request for the service's status, with its length in front.</summary>
     /// <param name="id">Repeated in the reply.</param>
@@ -140,6 +152,19 @@ public static class Protocol
         ArgumentOutOfRangeException.ThrowIfGreaterThan(letter, 'Z');
         byte[] message = Begin(HeaderSize + 2, Operation.Rebuild, id, out Span<byte> body);
         BinaryPrimitives.WriteUInt16LittleEndian(body, letter);
+        return message;
+    }
+
+    /// <summary>Builds a request to wait for a change, with its length in front.</summary>
+    /// <param name="id">Repeated in the reply.</param>
+    /// <param name="drives">Drive letters, A to Z, at least one.</param>
+    /// <returns>The bytes to send.</returns>
+    public static byte[] EncodeWaitRequest(uint id, IReadOnlyList<char> drives)
+    {
+        uint bits = ToBits(drives);
+        ArgumentOutOfRangeException.ThrowIfZero(bits, nameof(drives));
+        byte[] message = Begin(HeaderSize + 4, Operation.WaitForChange, id, out Span<byte> body);
+        BinaryPrimitives.WriteUInt32LittleEndian(body, bits);
         return message;
     }
 
@@ -179,7 +204,7 @@ public static class Protocol
     /// <param name="message">The message without its length.</param>
     /// <param name="id">The request's number, or 0 when even that is missing.</param>
     /// <param name="operation">What is asked for when the result is Ok; otherwise None.</param>
-    /// <param name="folders">For folder sizes, the paths as sent, unchecked; for a rebuild, the drive as <c>T:\</c>; otherwise empty.</param>
+    /// <param name="folders">For folder sizes, the paths as sent, unchecked; for a rebuild or a wait, the drives as <c>T:\</c>; otherwise empty.</param>
     /// <returns>Ok, WrongVersion or BadRequest.</returns>
     public static ReplyStatus DecodeRequest(ReadOnlySpan<byte> message, out uint id, out Operation operation, out string[] folders)
     {
@@ -209,6 +234,13 @@ public static class Protocol
         {
             operation = Operation.Rebuild;
             folders = [(char)letter + @":\"];
+            return ReplyStatus.Ok;
+        }
+
+        if (asked == (ushort)Operation.WaitForChange && body.Length == 4 && BinaryPrimitives.ReadUInt32LittleEndian(body) is > 0 and <= AllDrives and uint drives)
+        {
+            operation = Operation.WaitForChange;
+            folders = [.. FromBits(drives).Select(d => d + @":\")];
             return ReplyStatus.Ok;
         }
 
@@ -395,6 +427,59 @@ public static class Protocol
 
         return new ServiceReport(ReplyStatus.Ok, flags == ShowsSizes, volumes);
     }
+
+    /// <summary>Builds the reply to a wait that was allowed and has ended, with its length in front.</summary>
+    /// <param name="id">The request it answers.</param>
+    /// <param name="drives">The drives that changed, or none.</param>
+    /// <returns>The bytes to send.</returns>
+    public static byte[] EncodeWaitReply(uint id, IReadOnlyList<char> drives)
+    {
+        uint bits = ToBits(drives);
+        byte[] message = Begin(HeaderSize + 8, Operation.WaitForChange, id, out Span<byte> body);
+        BinaryPrimitives.WriteUInt16LittleEndian(body, (ushort)ReplyStatus.Ok);
+        BinaryPrimitives.WriteUInt32LittleEndian(body[4..], bits);
+        return message;
+    }
+
+    /// <summary>Parses a reply to a wait.</summary>
+    /// <param name="message">The message without its length.</param>
+    /// <param name="id">The request it answers.</param>
+    /// <returns>The outcome.</returns>
+    /// <exception cref="InvalidDataException">The reply is malformed.</exception>
+    public static ChangeReply DecodeWaitReply(ReadOnlySpan<byte> message, out uint id)
+    {
+        if (message.Length == HeaderSize + 8
+            && BinaryPrimitives.ReadUInt16LittleEndian(message) == Version
+            && BinaryPrimitives.ReadUInt16LittleEndian(message[2..]) == (ushort)Operation.WaitForChange
+            && BinaryPrimitives.ReadUInt32LittleEndian(message[8..]) == (uint)ReplyStatus.Ok
+            && BinaryPrimitives.ReadUInt32LittleEndian(message[12..]) is <= AllDrives and uint drives)
+        {
+            id = BinaryPrimitives.ReadUInt32LittleEndian(message[4..]);
+            return new ChangeReply(ReplyStatus.Ok, FromBits(drives));
+        }
+
+        Reply refusal = DecodeReply(message);
+        id = refusal.Id;
+        return refusal.Status != ReplyStatus.Ok
+            ? new ChangeReply(refusal.Status, [])
+            : throw new InvalidDataException("The reply is not to a wait.");
+    }
+
+    private static uint ToBits(IReadOnlyList<char> drives)
+    {
+        ArgumentNullException.ThrowIfNull(drives);
+        uint bits = 0;
+        foreach (char drive in drives)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(drive, 'A', nameof(drives));
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(drive, 'Z', nameof(drives));
+            bits |= 1u << (drive - 'A');
+        }
+
+        return bits;
+    }
+
+    private static char[] FromBits(uint bits) => [.. Enumerable.Range(0, MaxVolumes).Where(i => (bits & (1u << i)) != 0).Select(i => (char)('A' + i))];
 
     /// <summary>Builds the reply to a rebuild request from someone allowed to make it, with its length in front.</summary>
     /// <param name="id">The request it answers.</param>
