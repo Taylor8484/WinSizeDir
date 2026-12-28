@@ -408,16 +408,52 @@ internal static class PipeTests
         var defaults = new PipeServerOptions();
         Check.Equal(defaults.MaxConnectionsPerUser, defaults.MaxLookupsPerUser);
         ManyClients(defaults.MaxConnectionsPerUser, defaults);
-        ManyClients(20, new PipeServerOptions { MaxConnectionsPerUser = 40, MaxLookupsPerUser = 40 });
+        var more = new PipeServerOptions { MaxConnectionsPerUser = 40, MaxLookupsPerUser = 40 };
+        ManyClients(20, more);
+
+        // The service shares this process's thread pool, so it must also manage with a starved one.
+        ThreadPool.GetMinThreads(out int workers, out int completion);
+        Check.True(ThreadPool.SetMinThreads(1, 1));
+        try
+        {
+            // DIAGNOSIS
+            for (int run = 0; run < 3; run++)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                string result = "passed";
+                try
+                {
+                    ManyClients(20, more, onPool: true);
+                }
+                catch (AggregateException e)
+                {
+                    result = $"{e.InnerExceptions.Count} failed: {e.InnerExceptions[0].Message}";
+                }
+
+                Console.WriteLine($"    note: DIAGNOSIS connecting on the pool: {result} after {clock.Elapsed.TotalSeconds:F1} s");
+                clock.Restart();
+                ManyClients(20, more);
+                Console.WriteLine($"    note: DIAGNOSIS connecting on own threads: passed after {clock.Elapsed.TotalSeconds:F1} s");
+            }
+
+            // END
+            ManyClients(20, more);
+        }
+        finally
+        {
+            Check.True(ThreadPool.SetMinThreads(workers, completion));
+        }
     }
 
-    private static void ManyClients(int clients, PipeServerOptions limits)
+    private static void ManyClients(int clients, PipeServerOptions limits, bool onPool = false)
     {
         using var f = new Fixture(limits);
         string[] folders = [.. Enumerable.Range(0, 20).Select(i => f.Folder("f" + i.ToString(CultureInfo.InvariantCulture), i + 1))];
         Task.WaitAll([.. Enumerable.Range(0, clients).Select(i => Task.Run(async () =>
         {
-            FolderSizeClient client = f.Connect();
+            // Connecting blocks. On the pool, enough clients would leave the service no thread to
+            // accept them with; real clients are other processes.
+            FolderSizeClient client = onPool ? f.Connect() : await Task.Factory.StartNew(f.Connect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
             await using (client.ConfigureAwait(false))
             {
                 for (int n = 0; n < 50; n++)
