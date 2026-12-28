@@ -419,23 +419,51 @@ internal static class PipeTests
         try
         {
             // DIAGNOSIS
-            for (int run = 0; run < 2; run++)
+            foreach (bool onPool in new[] { true, false })
             {
+                int rounds = 0;
+                int failures = 0;
+                string first = "none";
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                string result = "passed";
-                try
+                while (clock.Elapsed < TimeSpan.FromSeconds(20) && failures < 3)
                 {
-                    ManyClients(20, more, onPool: true);
-                }
-                catch (AggregateException e)
-                {
-                    result = $"{e.InnerExceptions.Count} failed: {e.InnerExceptions[0].Message}";
+                    using var f = new Fixture(more);
+                    string folder = f.Folder("a", 1);
+                    string during = "not stalled";
+                    using var end = new ManualResetEventSlim();
+                    var watch = new Thread(() =>
+                    {
+                        if (!end.Wait(TimeSpan.FromSeconds(3)))
+                        {
+                            during = $"after 3 s: {ThreadPool.ThreadCount} pool threads, {ThreadPool.PendingWorkItemCount} work items waiting";
+                        }
+                    });
+                    watch.Start();
+                    try
+                    {
+                        rounds++;
+                        Task.WaitAll([.. Enumerable.Range(0, 20).Select(i => Task.Run(async () =>
+                        {
+                            FolderSizeClient client = onPool ? f.Connect() : await Task.Factory.StartNew(f.Connect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
+                            await using (client.ConfigureAwait(false))
+                            {
+                                _ = await client.GetFolderSizesAsync([folder], CancellationToken.None).ConfigureAwait(false);
+                            }
+                        }))]);
+                    }
+                    catch (AggregateException e)
+                    {
+                        failures++;
+                        end.Set();
+                        watch.Join();
+                        first = $"{e.InnerExceptions.Count} clients, {e.InnerExceptions[0].Message}; {during}; asked again: {f.Ask(folder).Folders[0].Status}";
+                    }
+
+                    end.Set();
+                    watch.Join();
                 }
 
-                Console.WriteLine($"    note: DIAGNOSIS connecting on the pool: {result} after {clock.Elapsed.TotalSeconds:F1} s");
-                clock.Restart();
-                ManyClients(20, more);
-                Console.WriteLine($"    note: DIAGNOSIS connecting on own threads: passed after {clock.Elapsed.TotalSeconds:F1} s");
+                Console.WriteLine($"    note: DIAGNOSIS on pool {onPool}: {failures} of {rounds} rounds failed; last: {first}");
             }
 
             // END
@@ -447,7 +475,7 @@ internal static class PipeTests
         }
     }
 
-    private static void ManyClients(int clients, PipeServerOptions limits, bool onPool = false)
+    private static void ManyClients(int clients, PipeServerOptions limits)
     {
         using var f = new Fixture(limits);
         string[] folders = [.. Enumerable.Range(0, 20).Select(i => f.Folder("f" + i.ToString(CultureInfo.InvariantCulture), i + 1))];
@@ -455,7 +483,7 @@ internal static class PipeTests
         {
             // Connecting blocks. On the pool, enough clients would leave the service no thread to
             // accept them with; real clients are other processes.
-            FolderSizeClient client = onPool ? f.Connect() : await Task.Factory.StartNew(f.Connect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
+            FolderSizeClient client = await Task.Factory.StartNew(f.Connect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
             await using (client.ConfigureAwait(false))
             {
                 for (int n = 0; n < 50; n++)
