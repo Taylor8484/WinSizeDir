@@ -78,7 +78,7 @@ internal static class ProtocolTests
         for (int letter = 0; letter <= ushort.MaxValue; letter++)
         {
             byte[] changed = [.. request];
-            changed[^2] = (byte)letter;
+            changed[^2] = (byte)(letter & 0xFF);
             changed[^1] = (byte)(letter >> 8);
             Check.Equal(letter is >= 'A' and <= 'Z' ? ReplyStatus.Ok : ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(changed), out _, out _, out _));
         }
