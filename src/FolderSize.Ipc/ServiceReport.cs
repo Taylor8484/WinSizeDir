@@ -34,6 +34,9 @@ public enum VolumeProblem
 
     /// <summary>Something else; the event log says what.</summary>
     Other = 3,
+
+    /// <summary>Indexing stopped because the drive that holds the index has little free space. It resumes by itself.</summary>
+    LowSpace = 4,
 }
 
 /// <summary>One volume in a report.</summary>

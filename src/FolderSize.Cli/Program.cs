@@ -178,6 +178,7 @@ internal static class Program
                 {
                     VolumeProblem.NoJournal => "unavailable: the drive has no change journal; an administrator must create one",
                     VolumeProblem.NotATestVolume => "unavailable: only test drives are indexed in this version",
+                    VolumeProblem.LowSpace => "unavailable: too little free space on the drive that holds the index; it resumes by itself",
                     VolumeProblem.Other => "unavailable: see the Application event log, source FolderSize",
                     _ => "unavailable",
                 },

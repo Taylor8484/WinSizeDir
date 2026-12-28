@@ -20,16 +20,130 @@ internal static class IndexerTests
 {
     public static IEnumerable<(string, Action)> All(bool throwawayMachine)
     {
-        yield return (nameof(FullDiskGivesNoWrongSizes), PipeTests.Elevated(() =>
+        yield return (nameof(FullDiskGivesNoWrongSizes), OnDisks(throwawayMachine, FullDiskGivesNoWrongSizes));
+        yield return (nameof(StopsBeforeTheDiskIsFull), OnDisks(throwawayMachine, StopsBeforeTheDiskIsFull));
+        yield return (nameof(IndexTooBigForTheDiskIsNotRetriedConstantly), OnDisks(throwawayMachine, IndexTooBigForTheDiskIsNotRetriedConstantly));
+    }
+
+    private static Action OnDisks(bool throwawayMachine, Action body) => PipeTests.Elevated(() =>
+    {
+        if (!throwawayMachine)
         {
-            if (!throwawayMachine)
+            Console.WriteLine("    note: NOT CHECKED, attaches virtual disks; use --with-test-user on a throwaway machine");
+            return;
+        }
+
+        body();
+    });
+
+    // The real limit: 5% of a 64 MB drive is about 3 MB. The drive is never filled further by
+    // the index, even when nothing on the indexed drive changes.
+    private static void StopsBeforeTheDiskIsFull()
+    {
+        using var data = new VirtualDisk('T', 256);
+        using var small = new VirtualDisk('U', 64);
+        data.CreateJournal();
+        string folder = Directory.CreateDirectory(data.Root + "some").FullName;
+        CreateFiles(folder, "first", 100);
+        FolderIdentity id = IdentityOf(folder);
+        string index = small.Root + "index";
+        string filler = small.Root + "filler";
+        var problems = new ConcurrentQueue<VolumeProblem>();
+        var indexer = new VolumeIndexer(data.Root, index, service: null) { SpaceInterval = TimeSpan.FromMilliseconds(200) };
+        indexer.Changed += (_, e) =>
+        {
+            if (e is not null)
             {
-                Console.WriteLine("    note: NOT CHECKED, attaches virtual disks; use --with-test-user on a throwaway machine");
-                return;
+                problems.Enqueue(VolumeIndexer.ProblemOf(e));
+            }
+        };
+        Fill(filler, leave: 2_000_000);
+        Running(indexer, () =>
+        {
+            void Paused()
+            {
+                PipeTests.Until(() => indexer.Report is { Status: VolumeStatus.Unavailable, Problem: VolumeProblem.LowSpace });
+                PipeTests.Until(() => !problems.IsEmpty); // Reported just after the state changes.
+                problems.Clear();
+                long used = Directory.GetFiles(index).Sum(f => new FileInfo(f).Length);
+                for (int i = 0; i < 20; i++)
+                {
+                    Check.Equal(new FolderAnswer(FolderStatus.NotAvailable, 0), indexer.Find(id));
+                    Thread.Sleep(100);
+                }
+
+                Check.True(problems.IsEmpty); // It waits instead of trying, and logs nothing.
+                Check.Equal(used, Directory.GetFiles(index).Sum(f => new FileInfo(f).Length));
             }
 
-            FullDiskGivesNoWrongSizes();
-        }));
+            Paused(); // Before the first build.
+            File.Delete(filler);
+            PipeTests.Until(() => indexer.Find(id) == new FolderAnswer(FolderStatus.Ready, 100));
+
+            Fill(filler, leave: 2_000_000);
+            Paused(); // While nothing changes.
+            string[] before = Directory.GetFiles(index, "*.db");
+            CreateFiles(folder, "second", 100);
+            File.Delete(filler);
+            PipeTests.Until(() => indexer.Find(id) == new FolderAnswer(FolderStatus.Ready, 200));
+            Check.True(before.SequenceEqual(Directory.GetFiles(index, "*.db")));
+        });
+    }
+
+    // Each attempt fits at first and then runs into the limit. The pause has to grow.
+    private static void IndexTooBigForTheDiskIsNotRetriedConstantly()
+    {
+        using var data = new VirtualDisk('T', 256);
+        data.CreateJournal();
+        CreateFiles(Directory.CreateDirectory(data.Root + "some").FullName, "first", 4000); // Enough for the build to be caught in the middle.
+        string index = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "foldersize-test-" + Guid.NewGuid().ToString("N"));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var attempts = new ConcurrentQueue<TimeSpan>();
+        var indexer = new VolumeIndexer(data.Root, index, service: null)
+        {
+            // Low as soon as an index file exists.
+            Space = () => new DiskSpace(Directory.Exists(index) && Directory.GetFiles(index, "*.db").Length > 0 ? 0 : 1L << 40, 1L << 40),
+            SpaceInterval = TimeSpan.FromMilliseconds(1),
+        };
+        indexer.Changed += (_, e) =>
+        {
+            if (e is LowDiskSpaceException)
+            {
+                attempts.Enqueue(clock.Elapsed);
+            }
+        };
+        try
+        {
+            Running(indexer, () => PipeTests.Until(() => attempts.Count >= 4));
+            TimeSpan[] at = [.. attempts];
+            Check.True(at[1] - at[0] >= TimeSpan.FromSeconds(0.9) && at[2] - at[1] >= TimeSpan.FromSeconds(1.9) && at[3] - at[2] >= TimeSpan.FromSeconds(3.9), string.Join(", ", at));
+            Check.Equal(0, Directory.GetFiles(index).Length); // Nothing half-made is left.
+        }
+        finally
+        {
+            Directory.Delete(index, recursive: true);
+        }
+    }
+
+    private static void Running(VolumeIndexer indexer, Action body)
+    {
+        using var stop = new CancellationTokenSource();
+        var run = Task.Factory.StartNew(() => indexer.Run(stop.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            body();
+        }
+        finally
+        {
+            stop.Cancel();
+            run.Wait(TimeSpan.FromSeconds(20));
+        }
+    }
+
+    private static FolderIdentity IdentityOf(string folder)
+    {
+        using SafeFileHandle handle = Folders.Open(Folders.Accept(folder)!)!;
+        return Folders.Identify(handle)!.Value;
     }
 
     // One drive is indexed; the index is on another, which runs out of space while the index is
@@ -42,17 +156,16 @@ internal static class IndexerTests
         data.CreateJournal();
         string folder = Directory.CreateDirectory(data.Root + "many").FullName;
         CreateFiles(folder, "first", Files);
-        FolderIdentity id;
-        using (SafeFileHandle handle = Folders.Open(Folders.Accept(folder)!)!)
-        {
-            id = Folders.Identify(handle)!.Value;
-        }
+        FolderIdentity id = IdentityOf(folder);
 
         string index = small.Root + "index";
         string filler = small.Root + "filler";
         Fill(filler, leave: 300_000);
         var errors = new ConcurrentQueue<Exception>();
-        var indexer = new VolumeIndexer(data.Root, index, service: null);
+        var indexer = new VolumeIndexer(data.Root, index, service: null)
+        {
+            Space = () => new DiskSpace(long.MaxValue, long.MaxValue), // The limit off, to reach a really full disk.
+        };
         indexer.Changed += (_, e) =>
         {
             if (e is not null)

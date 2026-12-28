@@ -32,6 +32,7 @@ Made to have something to test; the maintainer has not accepted them.
 - **Settings.** Volumes and index folder are on the service's command line. The disclosure setting is `ShowTotalsToEveryone` (DWORD, exactly 1 is on) in `HKLM\SOFTWARE\FolderSize`.
 - **The index folder is created by whoever installs the service**, because the restricted service cannot create it [A].
 - **Failures** are retried after 1 second, doubling up to 5 minutes. A volume that may be stale answers nothing.
+- **Low disk space.** The limit is the maintainer's (1 GB or 5% of the drive that holds the index, whichever is smaller; 2026-12-28). Provisional details: measured every 10 seconds and after every batch, resumed once a tenth more than the limit is free, and retried ever more slowly when the index itself does not fit. The last steps of a build are not interrupted, so a build can go somewhat below the limit.
 
 ## Open points and acceptance gates
 

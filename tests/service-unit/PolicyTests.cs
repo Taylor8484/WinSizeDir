@@ -14,6 +14,7 @@ internal static class PolicyTests
         yield return (nameof(SettingAndCallerDecide), SettingAndCallerDecide);
         yield return (nameof(OnlyPlainLocalPathsAreAccepted), OnlyPlainLocalPathsAreAccepted);
         yield return (nameof(QuotaIsPerKey), QuotaIsPerKey);
+        yield return (nameof(SpaceLimitIsOneGigabyteOrFivePercent), SpaceLimitIsOneGigabyteOrFivePercent);
         yield return (nameof(ServiceSidMatchesWindows), ServiceSidMatchesWindows);
     }
 
@@ -49,6 +50,17 @@ internal static class PolicyTests
         {
             Check.Equal(null, Folders.Accept(path), path);
         }
+    }
+
+    private static void SpaceLimitIsOneGigabyteOrFivePercent()
+    {
+        const long GB = 1L << 30;
+        Check.Equal(GB, new DiskSpace(0, 1000 * GB).Kept);
+        Check.Equal(GB, new DiskSpace(0, 20 * GB).Kept);
+        Check.Equal(GB / 2, new DiskSpace(0, 10 * GB).Kept);
+        Check.True(new DiskSpace(GB - 1, 1000 * GB) is { IsLow: true, HasRoom: false });
+        Check.True(new DiskSpace(GB, 1000 * GB) is { IsLow: false, HasRoom: false }); // Goes on, but would not resume.
+        Check.True(new DiskSpace(GB + (GB / 10), 1000 * GB) is { IsLow: false, HasRoom: true });
     }
 
     private static void QuotaIsPerKey()

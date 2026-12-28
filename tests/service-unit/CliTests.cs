@@ -71,6 +71,7 @@ internal static class CliTests
         Check.Equal(VolumeProblem.Other, VolumeIndexer.ProblemOf(new JournalException(JournalProblem.Reset, string.Empty)));
         Check.Equal(VolumeProblem.NotATestVolume, VolumeIndexer.ProblemOf(new NotSupportedException()));
         Check.Equal(VolumeProblem.Other, VolumeIndexer.ProblemOf(new IOException()));
+        Check.Equal(VolumeProblem.LowSpace, VolumeIndexer.ProblemOf(new LowDiskSpaceException()));
     }
 
     private static void PrintsSizes()

@@ -51,6 +51,12 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
     private VolumeState _state;
     private VolumeProblem _problem;
 
+    /// <summary>Measures the drive that holds the index; replaced in tests.</summary>
+    internal Func<DiskSpace> Space { get; init; } = () => DiskSpace.Of(directory);
+
+    /// <summary>How often the space is measured.</summary>
+    internal TimeSpan SpaceInterval { get; init; } = TimeSpan.FromSeconds(10);
+
     /// <summary>Raised when the state changes, with the error that caused it if there was one. Do not log an error's message: it could hold a name.</summary>
     public event Action<VolumeState, Exception?>? Changed;
 
@@ -144,6 +150,22 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
             retry = wasReady ? FirstRetry : retry;
             cancellationToken.WaitHandle.WaitOne(retry);
             retry = retry * 2 < LastRetry ? retry * 2 : LastRetry;
+            while (error is LowDiskSpaceException && !HasRoom() && !cancellationToken.IsCancellationRequested)
+            {
+                cancellationToken.WaitHandle.WaitOne(SpaceInterval);
+            }
+        }
+    }
+
+    private bool HasRoom()
+    {
+        try
+        {
+            return Space().HasRoom;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true; // Trying again reports what is wrong.
         }
     }
 
@@ -171,6 +193,43 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
             _volume = volume;
         }
 
+        using var pause = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bool low = false;
+        void CheckSpace()
+        {
+            try
+            {
+                if (Space().IsLow)
+                {
+                    Volatile.Write(ref low, true);
+                    pause.Cancel();
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                // The drive is gone, which the index itself will report, or this run has ended.
+            }
+        }
+
+        CheckSpace();
+        using var timer = new Timer(_ => CheckSpace(), null, SpaceInterval, SpaceInterval);
+        try
+        {
+            pause.Token.ThrowIfCancellationRequested();
+            Index(indexes, options, ref rebuild, CheckSpace, pause.Token);
+        }
+        catch (OperationCanceledException) when (Volatile.Read(ref low) && !cancellationToken.IsCancellationRequested)
+        {
+        }
+
+        if (Volatile.Read(ref low) && !cancellationToken.IsCancellationRequested)
+        {
+            throw new LowDiskSpaceException();
+        }
+    }
+
+    private void Index(IndexDirectory indexes, MonitorOptions options, ref bool rebuild, Action checkSpace, CancellationToken cancellationToken)
+    {
         Set(VolumeState.Building, null, null);
         if (rebuild || indexes.Current() is null)
         {
@@ -190,6 +249,7 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         string path = indexes.PathOf(indexes.Current() ?? throw new InvalidDataException("The index just published is missing."));
         using IndexStore store = IndexStore.Open(path);
         using var monitor = new JournalMonitor(root, store, new FileLayoutProvider(), options);
+        monitor.BatchApplied += (_, _) => checkSpace(); // Many large batches can fit between two ticks of the timer.
         monitor.CatchUp(checkpointOverride: null, cancellationToken);
         Set(VolumeState.Ready, IndexQuery.Open(path), null);
         monitor.Run(cancellationToken);
@@ -201,6 +261,7 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         null => VolumeProblem.None,
         JournalException { Problem: JournalProblem.NotActive or JournalProblem.DeleteInProgress } => VolumeProblem.NoJournal,
         NotSupportedException => VolumeProblem.NotATestVolume,
+        LowDiskSpaceException => VolumeProblem.LowSpace,
         _ => VolumeProblem.Other,
     };
 

@@ -2,6 +2,12 @@
 
 Newest first. These override older text elsewhere; if you find a conflict, report it.
 
+## 2026-12-28
+
+| Topic | Decision | Still open |
+|---|---|---|
+| Low disk space (ADR-003) | The service stops updating and shows no sizes while the drive that holds the index has less than 1 GB or 5% free, whichever is smaller. It resumes by itself | Limits on database size and rebuild frequency |
+
 ## 2026-12-27
 
 Taken while working through a security review of the repository and the threat model that followed.

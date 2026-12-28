@@ -356,7 +356,7 @@ public static class Protocol
             char letter = (char)BinaryPrimitives.ReadUInt16LittleEndian(body);
             ushort status = BinaryPrimitives.ReadUInt16LittleEndian(body[2..]);
             uint problem = BinaryPrimitives.ReadUInt32LittleEndian(body[4..]);
-            if (letter is < 'A' or > 'Z' || status is < (ushort)VolumeStatus.Ready or > (ushort)VolumeStatus.Unavailable || problem > (uint)VolumeProblem.Other)
+            if (letter is < 'A' or > 'Z' || status is < (ushort)VolumeStatus.Ready or > (ushort)VolumeStatus.Unavailable || problem > (uint)VolumeProblem.LowSpace)
             {
                 throw new InvalidDataException("A volume in the reply is malformed.");
             }
