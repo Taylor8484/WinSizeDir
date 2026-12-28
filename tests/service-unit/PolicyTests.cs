@@ -20,9 +20,12 @@ internal static class PolicyTests
 
     private static void SettingAndCallerDecide()
     {
-        var user = new Caller("S-1-5-21-1", IsAdministrator: false, IsInteractive: true, IsSandboxed: false, CanImpersonate: true);
+        var user = new Caller("S-1-5-21-1", IsAdministrator: false, IsElevated: false, IsInteractive: true, IsSandboxed: false, CanImpersonate: true);
         Caller administrator = user with { IsAdministrator = true };
         Caller background = user with { IsInteractive = false };
+        Caller elevated = administrator with { IsElevated = true };
+        Check.True(elevated.MayAdminister && (elevated with { IsInteractive = false }).MayAdminister && !administrator.MayAdminister && !user.MayAdminister);
+        Check.True(!(elevated with { IsSandboxed = true }).MayAdminister && !(elevated with { CanImpersonate = false }).MayAdminister);
         foreach (bool on in new[] { false, true })
         {
             Check.Equal(on, user.MaySeeTotals(on));

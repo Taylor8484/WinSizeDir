@@ -21,6 +21,7 @@ internal static class CliTests
         yield return (nameof(ProblemsAreNamed), ProblemsAreNamed);
         yield return (nameof(PrintsSizes), PipeTests.Elevated(PrintsSizes));
         yield return (nameof(PrintsStatus), PipeTests.Elevated(PrintsStatus));
+        yield return (nameof(AsksForRebuild), PipeTests.Elevated(AsksForRebuild));
         yield return (nameof(ReportsMissingAndFalseService), PipeTests.Elevated(ReportsMissingAndFalseService));
     }
 
@@ -55,7 +56,7 @@ internal static class CliTests
 
     private static void WrongUsageExplains()
     {
-        foreach (string[] args in new string[][] { [], ["size"], ["status", "x"], ["rebuild"], ["SIZE", "x"] })
+        foreach (string[] args in new string[][] { [], ["size"], ["status", "x"], ["rebuild"], ["rebuild", "T"], ["rebuild", @"T:\x"], ["rebuild", "1:"], ["rebuild", "T:", "U:"], ["SIZE", "x"] })
         {
             (int code, string output, string error) = Run("unused", args);
             Check.True(code == 2 && output.Length == 0 && error.Contains("foldersize status", StringComparison.Ordinal));
@@ -106,6 +107,21 @@ internal static class CliTests
         f.Totals.Volumes = [new('C', VolumeStatus.Ready, 0), new('D', VolumeStatus.Building, 0), new('E', VolumeStatus.Unavailable, VolumeProblem.NoJournal)];
         string output = Run(f.PipeName, "status").Output;
         Check.True(output.Contains("Drive C:\\ up to date\nDrive D:\\ being indexed\nDrive E:\\ unavailable: the drive has no change journal", StringComparison.Ordinal), output);
+    }
+
+    private static void AsksForRebuild()
+    {
+        using var f = new Fixture();
+        f.Totals.Volumes = [new('T', VolumeStatus.Ready, 0)];
+        foreach (string drive in new[] { "T:", "t:", @"T:\" })
+        {
+            (int code, string output, string error) = Run(f.PipeName, "rebuild", drive);
+            Check.True(code == 0 && output.StartsWith(@"Drive T:\ is being indexed again.", StringComparison.Ordinal) && error.Length == 0, output + error);
+        }
+
+        (int other, _, string refusal) = Run(f.PipeName, "rebuild", "U:");
+        Check.True(other == 1 && refusal.Contains(@"does not index drive U:\", StringComparison.Ordinal), refusal);
+        Check.Equal("TTTU", string.Concat(f.Totals.Rebuilds));
     }
 
     private static void ReportsMissingAndFalseService()

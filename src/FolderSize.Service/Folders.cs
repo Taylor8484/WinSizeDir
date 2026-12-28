@@ -22,6 +22,11 @@ public interface IFolderTotals
     /// <summary>The state of every volume there should be totals for, problems included.</summary>
     /// <returns>One report per volume.</returns>
     IReadOnlyList<VolumeReport> Report();
+
+    /// <summary>Has a volume's index thrown away and built again. Only for callers already allowed to ask for it (P12).</summary>
+    /// <param name="letter">The drive letter, in capitals.</param>
+    /// <returns>False when the volume is not one there should be totals for.</returns>
+    bool Rebuild(char letter);
 }
 
 /// <summary>A folder, by identity.</summary>

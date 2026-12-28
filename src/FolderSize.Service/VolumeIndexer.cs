@@ -50,6 +50,9 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
     private IndexQuery? _index;
     private VolumeState _state;
     private VolumeProblem _problem;
+    private bool _asked; // An administrator wants the index gone, and it is not gone yet.
+    private bool _fresh; // An index is being built from nothing, so asking again changes nothing.
+    private Action? _interrupt;
 
     /// <summary>Measures the drive that holds the index; replaced in tests.</summary>
     internal Func<DiskSpace> Space { get; init; } = () => DiskSpace.Of(directory);
@@ -59,6 +62,9 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
 
     /// <summary>Raised when the state changes, with the error that caused it if there was one. Do not log an error's message: it could hold a name.</summary>
     public event Action<VolumeState, Exception?>? Changed;
+
+    /// <summary>Raised when a rebuild has been asked for and accepted.</summary>
+    public event Action? RebuildAsked;
 
     /// <summary>The current state.</summary>
     public VolumeState State
@@ -116,6 +122,39 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         }
     }
 
+    /// <summary>
+    /// Throws the index away and builds it again. Returns at once; no sizes are given from then
+    /// on until the new index is ready. Does nothing while an index is already being built.
+    /// </summary>
+    public void Rebuild()
+    {
+        bool hide;
+        lock (_lock)
+        {
+            if (_fresh)
+            {
+                return;
+            }
+
+            _asked = true;
+            _interrupt?.Invoke(); // Ends the current work, or the wait before the next attempt.
+            hide = _state == VolumeState.Ready;
+            if (hide)
+            {
+                // Here and not later: by then the new index could be ready.
+                _state = VolumeState.Building;
+                _index?.Dispose();
+                _index = null;
+            }
+        }
+
+        RebuildAsked?.Invoke();
+        if (hide)
+        {
+            Changed?.Invoke(VolumeState.Building, null);
+        }
+    }
+
     /// <summary>Works until cancelled. Errors are reported through <see cref="Changed"/> and retried, more slowly each time.</summary>
     /// <param name="cancellationToken">Stops the work.</param>
     public void Run(CancellationToken cancellationToken)
@@ -124,36 +163,68 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         TimeSpan retry = FirstRetry;
         while (!cancellationToken.IsCancellationRequested)
         {
-            Exception? error = null;
-            bool wasReady = false;
+            using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            lock (_lock)
+            {
+                _interrupt = run.Cancel;
+            }
+
             try
             {
-                RunOnce(ref rebuild, cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-            }
-#pragma warning disable CA1031 // One volume's trouble must not stop the service; it is reported and retried.
-            catch (Exception e)
-#pragma warning restore CA1031
-            {
-                error = e;
-                rebuild |= NeedsRebuild(e);
+                Attempt(ref rebuild, ref retry, run.Token);
             }
             finally
             {
-                wasReady = State == VolumeState.Ready;
-                Set(VolumeState.Unavailable, null, error);
+                lock (_lock)
+                {
+                    _interrupt = null;
+                }
             }
+        }
 
-            // A volume that worked and then failed starts again from the short delay.
-            retry = wasReady ? FirstRetry : retry;
+        Set(VolumeState.Unavailable, null, null);
+    }
+
+    // One attempt and the wait after it. Cancelled to stop, or to start again with a rebuild.
+    private void Attempt(ref bool rebuild, ref TimeSpan retry, CancellationToken cancellationToken)
+    {
+        Exception? error = null;
+        try
+        {
+            RunOnce(ref rebuild, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+#pragma warning disable CA1031 // One volume's trouble must not stop the service; it is reported and retried.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            error = e;
+            rebuild |= NeedsRebuild(e);
+        }
+
+        lock (_lock)
+        {
+            _fresh = false;
+        }
+
+        // A volume that worked and then failed starts again from the short delay.
+        retry = State == VolumeState.Ready ? FirstRetry : retry;
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            Set(VolumeState.Unavailable, null, error);
             cancellationToken.WaitHandle.WaitOne(retry);
             retry = retry * 2 < LastRetry ? retry * 2 : LastRetry;
             while (error is LowDiskSpaceException && !HasRoom() && !cancellationToken.IsCancellationRequested)
             {
                 cancellationToken.WaitHandle.WaitOne(SpaceInterval);
             }
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            retry = FirstRetry;
         }
     }
 
@@ -188,9 +259,24 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
             ExcludedDirectories = own.Volume == volume ? new HashSet<ulong> { own.Id.Low } : [],
         };
 
+        bool asked;
         lock (_lock)
         {
             _volume = volume;
+            asked = _asked;
+            _fresh = asked;
+        }
+
+        if (asked)
+        {
+            // Before anything else that can fail, so that the old index never comes back, not
+            // even after a restart, and its space is free again.
+            indexes.Discard();
+            rebuild = true;
+            lock (_lock)
+            {
+                _asked = false;
+            }
         }
 
         using var pause = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -233,6 +319,12 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         Set(VolumeState.Building, null, null);
         if (rebuild || indexes.Current() is null)
         {
+            lock (_lock)
+            {
+                cancellationToken.ThrowIfCancellationRequested(); // Asked just before this: start over.
+                _fresh = true;
+            }
+
             try
             {
                 Reconciler.BuildAndPublish(root, indexes, options, cancellationToken: cancellationToken);
@@ -251,7 +343,21 @@ public sealed class VolumeIndexer(string root, string directory, SecurityIdentif
         using var monitor = new JournalMonitor(root, store, new FileLayoutProvider(), options);
         monitor.BatchApplied += (_, _) => checkSpace(); // Many large batches can fit between two ticks of the timer.
         monitor.CatchUp(checkpointOverride: null, cancellationToken);
-        Set(VolumeState.Ready, IndexQuery.Open(path), null);
+        IndexQuery query = IndexQuery.Open(path);
+        lock (_lock)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                query.Dispose(); // Perhaps for a rebuild: then these sizes are not wanted.
+                return;
+            }
+
+            _fresh = false;
+            _state = VolumeState.Ready;
+            _index = query;
+        }
+
+        Changed?.Invoke(VolumeState.Ready, null);
         monitor.Run(cancellationToken);
     }
 
@@ -296,6 +402,14 @@ public sealed class IndexedVolumes(IReadOnlyList<VolumeIndexer> volumes) : IFold
 {
     /// <inheritdoc />
     public IReadOnlyList<VolumeReport> Report() => [.. volumes.Select(v => v.Report)];
+
+    /// <inheritdoc />
+    public bool Rebuild(char letter)
+    {
+        VolumeIndexer? volume = volumes.FirstOrDefault(v => v.Report.Letter == letter);
+        volume?.Rebuild();
+        return volume is not null;
+    }
 
     /// <inheritdoc />
     public FolderAnswer Find(FolderIdentity folder)

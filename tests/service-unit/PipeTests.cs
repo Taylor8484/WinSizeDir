@@ -33,6 +33,14 @@ internal sealed class FakeTotals : IFolderTotals
 
     public IReadOnlyList<VolumeReport> Report() => Volumes;
 
+    public ConcurrentQueue<char> Rebuilds { get; } = new();
+
+    public bool Rebuild(char letter)
+    {
+        Rebuilds.Enqueue(letter);
+        return Volumes.Any(v => v.Letter == letter);
+    }
+
     public FolderAnswer Find(FolderIdentity folder) => _folders.GetValueOrDefault(folder, new FolderAnswer(FolderStatus.NotAvailable, 0));
 }
 

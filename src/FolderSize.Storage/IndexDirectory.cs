@@ -137,6 +137,17 @@ public sealed partial class IndexDirectory
     }
 
     /// <summary>
+    /// Gives up the published generation and deletes every file. The pointer goes first, so after
+    /// a crash there is no index rather than the unwanted one.
+    /// </summary>
+    /// <exception cref="IOException">The pointer is in use; nothing was deleted.</exception>
+    public void Discard()
+    {
+        File.Delete(PointerPath);
+        CleanUp();
+    }
+
+    /// <summary>
     /// Deletes every generation except the published one, and a leftover temporary pointer.
     /// Files still open by another process are left for the next call.
     /// </summary>

@@ -15,10 +15,11 @@ namespace FolderSize.Service;
 /// <summary>What the policy needs to know about the user behind a request, all of it from Windows.</summary>
 /// <param name="UserSid">The user's SID.</param>
 /// <param name="IsAdministrator">A member of Administrators, elevated or not.</param>
+/// <param name="IsElevated">A member of Administrators whose program runs with those rights.</param>
 /// <param name="IsInteractive">Signed in to a desktop, Remote Desktop included.</param>
 /// <param name="IsSandboxed">An app container, a restricted token or an integrity level below medium.</param>
 /// <param name="CanImpersonate">The caller lets the service open folders as them.</param>
-public sealed record Caller(string UserSid, bool IsAdministrator, bool IsInteractive, bool IsSandboxed, bool CanImpersonate)
+public sealed record Caller(string UserSid, bool IsAdministrator, bool IsElevated, bool IsInteractive, bool IsSandboxed, bool CanImpersonate)
 {
     /// <summary>
     /// Whether this caller gets folder totals (threat model, decisions 1 and 4). The folder check
@@ -34,6 +35,12 @@ public sealed record Caller(string UserSid, bool IsAdministrator, bool IsInterac
     /// not matter: without this, nobody could tell "turned off" from "broken".
     /// </summary>
     public bool MaySeeStatus => !IsSandboxed && (IsAdministrator || IsInteractive);
+
+    /// <summary>
+    /// Whether this caller may give the service commands (threat model, P12). Unlike seeing
+    /// sizes, that takes a program started as administrator.
+    /// </summary>
+    public bool MayAdminister => CanImpersonate && !IsSandboxed && IsElevated;
 
     /// <summary>Describes the user the current thread is acting as.</summary>
     /// <returns>The caller.</returns>
@@ -57,6 +64,7 @@ public sealed record Caller(string UserSid, bool IsAdministrator, bool IsInterac
             }
 
             bool administrator = false;
+            bool elevated = false;
             bool interactive = false;
             fixed (byte* p = Query(token, ServiceNative.TokenGroups))
             {
@@ -68,8 +76,12 @@ public sealed record Caller(string UserSid, bool IsAdministrator, bool IsInterac
                     uint attributes = groups[i].Attributes;
 
                     // An administrator's programs normally run with the group marked deny-only.
-                    administrator |= (attributes & (ServiceNative.GroupEnabled | ServiceNative.GroupUseForDenyOnly)) != 0
-                        && sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid);
+                    if (sid.IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid))
+                    {
+                        administrator |= (attributes & (ServiceNative.GroupEnabled | ServiceNative.GroupUseForDenyOnly)) != 0;
+                        elevated |= (attributes & (ServiceNative.GroupEnabled | ServiceNative.GroupUseForDenyOnly)) == ServiceNative.GroupEnabled;
+                    }
+
                     interactive |= (attributes & ServiceNative.GroupEnabled) != 0 && sid.IsWellKnown(WellKnownSidType.InteractiveSid);
                 }
             }
@@ -87,7 +99,7 @@ public sealed record Caller(string UserSid, bool IsAdministrator, bool IsInterac
                 || ServiceNative.IsTokenRestricted(token)
                 || BitConverter.ToUInt32(Query(token, ServiceNative.TokenIsAppContainer)) != 0;
             bool canImpersonate = BitConverter.ToInt32(Query(token, ServiceNative.TokenImpersonationLevel)) >= ServiceNative.SecurityImpersonation;
-            return new Caller(user, administrator, interactive, sandboxed, canImpersonate);
+            return new Caller(user, administrator, elevated, interactive, sandboxed, canImpersonate);
         }
     }
 

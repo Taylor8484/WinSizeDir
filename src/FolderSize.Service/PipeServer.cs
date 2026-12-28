@@ -287,6 +287,10 @@ public sealed class PipeServer : IAsyncDisposable
                         // P13: what is wrong with a volume is for administrators.
                         report = Protocol.EncodeStatusReply(id, sizes, [.. _totals.Report().Select(v => caller.IsAdministrator ? v : v with { Problem = VolumeProblem.None })]);
                     }
+                    else if (operation == Operation.Rebuild && caller.MayAdminister)
+                    {
+                        report = Protocol.EncodeRebuildReply(id, _totals.Rebuild(folders[0][0]));
+                    }
                     else if (operation == Operation.GetFolderSizes && sizes)
                     {
                         answers = await AnswerAsync(pipe, user, folders).ConfigureAwait(false);

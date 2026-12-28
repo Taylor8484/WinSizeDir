@@ -86,6 +86,7 @@ internal sealed class FolderSizeService : ServiceBase
         {
             var indexer = new VolumeIndexer(root, _index, own);
             indexer.Changed += (state, error) => Log($"Volume {root} is now: {state}.", error);
+            indexer.RebuildAsked += () => Log($"An administrator asked for a new index of volume {root}.", null);
             indexers.Add(indexer);
         }
 

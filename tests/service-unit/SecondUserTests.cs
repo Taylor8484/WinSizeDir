@@ -36,8 +36,10 @@ internal static partial class SecondUserTests
     public static IEnumerable<(string, Action)> All(bool withTestUser)
     {
         yield return (nameof(UnelevatedAdministratorIsRecognised), PipeTests.Elevated(UnelevatedAdministratorIsRecognised));
+        yield return (nameof(UnelevatedAdministratorCannotCommand), PipeTests.Elevated(UnelevatedAdministratorCannotCommand));
         yield return (nameof(LowIntegrityIsSandboxed), PipeTests.Elevated(LowIntegrityIsSandboxed));
         yield return (nameof(SettingDecidesForOrdinaryUser), WithUser(withTestUser, SettingDecidesForOrdinaryUser));
+        yield return (nameof(OrdinaryUserCannotCommand), WithUser(withTestUser, OrdinaryUserCannotCommand));
         yield return (nameof(StatusTellsOrdinaryUsersOnlyStates), WithUser(withTestUser, StatusTellsOrdinaryUsersOnlyStates));
         yield return (nameof(FolderCheckUsesCallersRights), WithUser(withTestUser, FolderCheckUsesCallersRights));
         yield return (nameof(StuckUserDoesNotStopOthers), WithTwoUsers(withTestUser, StuckUserDoesNotStopOthers));
@@ -129,6 +131,50 @@ internal static partial class SecondUserTests
         f.ShowToEveryone = false; // Takes effect on a connection already open.
         Check.Equal(ReplyStatus.NotPermitted, Fixture.Wait(open.GetFolderSizesAsync([a], CancellationToken.None)).Status);
         open.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
+    private static void OrdinaryUserCannotCommand()
+    {
+        using var f = new Fixture { ShowToEveryone = true };
+        f.Totals.Volumes = [new('T', VolumeStatus.Ready, 0)];
+        Check.True(!As(Interactive, Caller.OfCurrentThread).MayAdminister);
+        foreach (string drive in new[] { "T:", "U:" }) // Refused the same way, whether or not it is indexed.
+        {
+            (int code, string output, string error) = As(Interactive, () => CliTests.Run(f.PipeName, "rebuild", drive));
+            Check.True(code == 3 && output.Length == 0 && error.StartsWith("Only an administrator can do this.", StringComparison.Ordinal), output + error);
+        }
+
+        Check.True(f.Totals.Rebuilds.IsEmpty);
+
+        // A connection opened by the ordinary user has no more rights when an administrator uses it.
+        FolderSizeClient client = As(Interactive, f.Connect);
+        Check.Equal(ReplyStatus.NotPermitted, Fixture.Wait(client.RebuildAsync('T', CancellationToken.None)));
+        Check.Equal(ReplyStatus.Ok, Fixture.Wait(client.GetStatusAsync(CancellationToken.None)).Status); // Still open.
+        client.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        Check.True(f.Totals.Rebuilds.IsEmpty);
+    }
+
+    // An administrator's ordinary program sees sizes but gives no commands.
+    private static void UnelevatedAdministratorCannotCommand()
+    {
+        using SafeAccessTokenHandle mine = Mine();
+        var administrators = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        byte[] sid = new byte[administrators.BinaryLength];
+        administrators.GetBinaryForm(sid, 0);
+        using SafeAccessTokenHandle filtered = Filter(mine, sid);
+        using var f = new Fixture();
+        f.Totals.Volumes = [new('T', VolumeStatus.Unavailable, VolumeProblem.NoJournal)];
+        string a = f.Folder("a", 5);
+        WindowsIdentity.RunImpersonated(filtered, () =>
+        {
+            Check.True(Caller.OfCurrentThread() is { IsAdministrator: true, IsElevated: false, MayAdminister: false });
+            (int code, _, string error) = CliTests.Run(f.PipeName, "rebuild", "T:");
+            Check.True(code == 3 && error.StartsWith("Only an administrator can do this.", StringComparison.Ordinal), error);
+            Check.Equal(5L, f.Ask(a).Folders[0].Bytes);
+            Check.True(CliTests.Run(f.PipeName, "status").Output.Contains("must create one", StringComparison.Ordinal));
+        });
+        Check.True(f.Totals.Rebuilds.IsEmpty);
+        Check.True(Fixture.Wait(f.Connect().RebuildAsync('T', CancellationToken.None)) == ReplyStatus.Ok && f.Totals.Rebuilds.Count == 1); // This process is elevated.
     }
 
     private static void StatusTellsOrdinaryUsersOnlyStates()

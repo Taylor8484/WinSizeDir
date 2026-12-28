@@ -99,6 +99,19 @@ public sealed partial class FolderSizeClient : IAsyncDisposable
         return answered == id ? report : throw new InvalidDataException("The reply does not match the request.");
     }
 
+    /// <summary>Asks the service to throw a volume's index away and build it again. Takes a program started as administrator.</summary>
+    /// <param name="letter">The drive letter, A to Z.</param>
+    /// <param name="cancellationToken">Ends the wait; the connection cannot be used afterwards.</param>
+    /// <returns>Ok when the rebuild has been accepted; <see cref="GetStatusAsync"/> tells how it goes.</returns>
+    /// <exception cref="IOException">The connection was closed.</exception>
+    /// <exception cref="InvalidDataException">The reply is malformed.</exception>
+    public async Task<ReplyStatus> RebuildAsync(char letter, CancellationToken cancellationToken)
+    {
+        uint id = unchecked(++_lastId);
+        ReplyStatus status = Protocol.DecodeRebuildReply(await AskAsync(Protocol.EncodeRebuildRequest(id, letter), cancellationToken).ConfigureAwait(false), out uint answered);
+        return answered == id ? status : throw new InvalidDataException("The reply does not match the request.");
+    }
+
     private async Task<byte[]> AskAsync(byte[] request, CancellationToken cancellationToken)
     {
         await _pipe.WriteAsync(request, cancellationToken).ConfigureAwait(false);

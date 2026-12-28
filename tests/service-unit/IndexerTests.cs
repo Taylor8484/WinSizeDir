@@ -22,6 +22,7 @@ internal static class IndexerTests
     {
         yield return (nameof(FullDiskGivesNoWrongSizes), OnDisks(throwawayMachine, FullDiskGivesNoWrongSizes));
         yield return (nameof(StopsBeforeTheDiskIsFull), OnDisks(throwawayMachine, StopsBeforeTheDiskIsFull));
+        yield return (nameof(RebuildReplacesTheIndex), OnDisks(throwawayMachine, RebuildReplacesTheIndex));
         yield return (nameof(IndexTooBigForTheDiskIsNotRetriedConstantly), OnDisks(throwawayMachine, IndexTooBigForTheDiskIsNotRetriedConstantly));
     }
 
@@ -35,6 +36,88 @@ internal static class IndexerTests
 
         body();
     });
+
+    // The index is made wrong behind the service's back; asking for a rebuild has to repair it.
+    private static void RebuildReplacesTheIndex()
+    {
+        using var data = new VirtualDisk('T', 256);
+        data.CreateJournal();
+        string folder = Directory.CreateDirectory(data.Root + "some").FullName;
+        CreateFiles(folder, "first", 100);
+        FolderIdentity id = IdentityOf(folder);
+        FolderAnswer Size(long bytes) => new(FolderStatus.Ready, bytes);
+        string index = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "foldersize-test-" + Guid.NewGuid().ToString("N"));
+        bool low = false;
+        VolumeIndexer New() => new(data.Root, index, service: null)
+        {
+            Space = () => new DiskSpace(Volatile.Read(ref low) ? 0 : 1L << 40, 1L << 40),
+            SpaceInterval = TimeSpan.FromMilliseconds(100),
+        };
+        try
+        {
+            VolumeIndexer indexer = New();
+            Running(indexer, () =>
+            {
+                PipeTests.Until(() => indexer.Find(id) == Size(100));
+                Damage(index, id);
+                Check.Equal(Size(12345), indexer.Find(id));
+                indexer.Rebuild();
+                Check.True(indexer.Find(id) != Size(12345)); // From the moment the call returns.
+                PipeTests.Until(() => indexer.State == VolumeState.Ready);
+                Check.Equal(Size(100), indexer.Find(id));
+
+                // Asked for again and again from several sides while files appear.
+                var asking = Enumerable.Range(0, 4).Select(_ => Task.Factory.StartNew(
+                    () =>
+                    {
+                        for (int i = 0; i < 50; i++)
+                        {
+                            indexer.Rebuild();
+                            Thread.Sleep(20);
+                        }
+                    },
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+                CreateFiles(folder, "second", 300);
+                Task.WaitAll(asking);
+                PipeTests.Until(() => indexer.Find(id) == Size(400));
+
+                // With too little space the old index still goes, and that alone may make the room.
+                Volatile.Write(ref low, true);
+                PipeTests.Until(() => indexer.Report.Problem == VolumeProblem.LowSpace);
+                Damage(index, id);
+                indexer.Rebuild();
+                PipeTests.Until(() => Directory.GetFiles(index).Length == 0);
+                PipeTests.Until(() => indexer.Report.Problem == VolumeProblem.LowSpace);
+            });
+
+            // Stopped before it could rebuild: the old index must not come back.
+            Volatile.Write(ref low, false);
+            indexer = New();
+            Running(indexer, () =>
+            {
+                PipeTests.Until(() => indexer.State == VolumeState.Ready);
+                Check.Equal(Size(400), indexer.Find(id));
+                CreateFiles(folder, "third", 5);
+                PipeTests.Until(() => indexer.Find(id) == Size(405)); // And it follows changes.
+            });
+        }
+        finally
+        {
+            Directory.Delete(index, recursive: true);
+        }
+    }
+
+    /// <summary>Stores a wrong total for a folder in the only index of a directory.</summary>
+    internal static void Damage(string directory, FolderIdentity folder)
+    {
+        string file = Directory.GetFiles(directory, "*.db").Single();
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={file};Mode=ReadWrite;Pooling=False");
+        db.Open();
+        using Microsoft.Data.Sqlite.SqliteCommand command = db.CreateCommand();
+        command.CommandText = "UPDATE totals SET logical_low = 12345 WHERE dir = $dir;";
+        command.Parameters.AddWithValue("$dir", unchecked((long)folder.Id.Low));
+        Check.Equal(1, command.ExecuteNonQuery());
+    }
 
     // The real limit: 5% of a 64 MB drive is about 3 MB. The drive is never filled further by
     // the index, even when nothing on the indexed drive changes.
@@ -140,7 +223,7 @@ internal static class IndexerTests
         }
     }
 
-    private static FolderIdentity IdentityOf(string folder)
+    internal static FolderIdentity IdentityOf(string folder)
     {
         using SafeFileHandle handle = Folders.Open(Folders.Accept(folder)!)!;
         return Folders.Identify(handle)!.Value;

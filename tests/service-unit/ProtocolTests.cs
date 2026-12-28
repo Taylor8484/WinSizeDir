@@ -18,6 +18,7 @@ internal static class ProtocolTests
         yield return (nameof(RequestsRoundTrip), RequestsRoundTrip);
         yield return (nameof(RepliesRoundTrip), RepliesRoundTrip);
         yield return (nameof(StatusRoundTrips), StatusRoundTrips);
+        yield return (nameof(RebuildRoundTrips), RebuildRoundTrips);
         yield return (nameof(DamagedStatusRepliesAreRefused), DamagedStatusRepliesAreRefused);
         yield return (nameof(RequestLimitsHold), RequestLimitsHold);
         yield return (nameof(DamagedRequestsAreRefused), DamagedRequestsAreRefused);
@@ -64,6 +65,30 @@ internal static class ProtocolTests
         // One kind of reply is never taken for the other.
         Check.Throws<InvalidDataException>(() => Protocol.DecodeStatusReply(Body(Protocol.EncodeReply(8, ReplyStatus.Ok, [new(FolderStatus.Ready, 5)])), out _));
         Check.Throws<InvalidDataException>(() => Protocol.DecodeReply(Body(Protocol.EncodeStatusReply(8, true, sent))));
+    }
+
+    private static void RebuildRoundTrips()
+    {
+        byte[] request = Protocol.EncodeRebuildRequest(5, 'T');
+        Check.Equal(ReplyStatus.Ok, Protocol.DecodeRequest(Body(request), out uint id, out Operation operation, out string[] folders));
+        Check.True(id == 5 && operation == Operation.Rebuild && folders.SequenceEqual([@"T:\"]));
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest([.. Body(request), 0], out _, out _, out _));
+        Check.Equal(ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(request)[..^1], out _, out _, out _));
+        Check.Throws<ArgumentOutOfRangeException>(() => Protocol.EncodeRebuildRequest(5, 't'));
+        for (int letter = 0; letter <= ushort.MaxValue; letter++)
+        {
+            byte[] changed = [.. request];
+            changed[^2] = (byte)letter;
+            changed[^1] = (byte)(letter >> 8);
+            Check.Equal(letter is >= 'A' and <= 'Z' ? ReplyStatus.Ok : ReplyStatus.BadRequest, Protocol.DecodeRequest(Body(changed), out _, out _, out _));
+        }
+
+        Check.True(Protocol.DecodeRebuildReply(Body(Protocol.EncodeRebuildReply(6, true)), out id) == ReplyStatus.Ok && id == 6);
+        Check.True(Protocol.DecodeRebuildReply(Body(Protocol.EncodeRebuildReply(7, false)), out id) == ReplyStatus.NotIndexed && id == 7);
+        Check.True(Protocol.DecodeRebuildReply(Body(Protocol.EncodeReply(8, ReplyStatus.NotPermitted, [])), out id) == ReplyStatus.NotPermitted && id == 8);
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeRebuildReply(Body(Protocol.EncodeReply(8, ReplyStatus.Ok, [])), out _));
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeRebuildReply(Body(Protocol.EncodeStatusReply(8, true, [])), out _));
+        Check.Throws<InvalidDataException>(() => Protocol.DecodeReply(Body(Protocol.EncodeRebuildReply(8, true))));
     }
 
     private static void DamagedStatusRepliesAreRefused()

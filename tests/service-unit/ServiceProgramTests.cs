@@ -66,6 +66,7 @@ internal static partial class ServiceProgramTests
             Step("follows changes", FollowsChanges);
             Step("answers the command-line tool", () => AnswersTool(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
             Step("applies the setting and the folder check", AppliesSettingAndFolderCheck);
+            Step("rebuilds when an administrator asks", () => RebuildsWhenAsked(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
             Step("catches up after a stop", CatchesUpAfterStop);
             Step("recovers from being killed", RecoversFromKill);
             Step("rebuilds when the journal was replaced", RebuildsAfterJournalReset);
@@ -191,6 +192,21 @@ internal static partial class ServiceProgramTests
         settings.SetValue("ShowTotalsToEveryone", 0);
         Check.Equal(ReplyStatus.NotPermitted, AsUser(open).Status);
         Check.Throws<UnauthorizedAccessException>(() => SecondUserTests.As(SecondUserTests.Interactive, () => Directory.GetFiles(Work)));
+    }
+
+    private static void RebuildsWhenAsked(string tool)
+    {
+        string folder = Root + "empty";
+        IndexerTests.Damage(Work, IndexerTests.IdentityOf(folder));
+        Check.Equal(12345L, Ask(folder).Folders[0].Bytes);
+        (int code, _, string error) = SecondUserTests.As(SecondUserTests.Interactive, () => CliTests.Run(Protocol.PipeName, "rebuild", Letter));
+        Check.True(code == 3 && error.StartsWith("Only an administrator", StringComparison.Ordinal), error);
+        Check.Equal(12345L, Ask(folder).Folders[0].Bytes); // Nothing happened.
+        Check.True(Run(tool, out string output, "rebuild", Letter) == 0 && output.Contains("is being indexed again", StringComparison.Ordinal), output);
+        Check.True(Ask(folder).Folders[0].Bytes != 12345);
+        WaitFor(folder, new(FolderStatus.Ready, 3000));
+        Check.True(Run(tool, out output, "rebuild", "C:") == 1, output);
+        Check.True(Events().Contains(@"asked for a new index of volume T:\", StringComparison.Ordinal));
     }
 
     private static void CatchesUpAfterStop()

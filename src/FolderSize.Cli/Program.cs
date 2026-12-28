@@ -12,8 +12,8 @@ using FolderSize.Ipc;
 namespace FolderSize.Cli;
 
 /// <summary>
-/// <c>foldersize size FOLDER...</c> and <c>foldersize status</c>. Exit codes: 0 done, 1 at least
-/// one folder has no size, 2 wrong usage, 3 the service did not answer.
+/// <c>foldersize size FOLDER...</c>, <c>status</c> and <c>rebuild DRIVE</c>. Exit codes: 0 done,
+/// 1 a folder has no size or the drive is not indexed, 2 wrong usage, 3 no answer or refused.
 /// </summary>
 internal static class Program
 {
@@ -27,8 +27,11 @@ internal static class Program
 
           foldersize size FOLDER...   the size of each folder
           foldersize status           whether the service works, and for which drives
+          foldersize rebuild DRIVE    throws away the index of a drive, such as D:, and builds a
+                                      new one; needs a terminal opened as administrator
 
-        Exit codes: 0 done, 1 a folder has no size, 2 wrong usage, 3 the service did not answer.
+        Exit codes: 0 done, 1 a folder has no size or the drive is not indexed, 2 wrong usage,
+        3 the service did not answer or refused.
         """;
 
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(3);
@@ -64,6 +67,7 @@ internal static class Program
         {
             case ["size", _, ..]:
             case ["status"]:
+            case ["rebuild", [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ':'] or [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ':', '\\']]:
                 break;
             case ["help" or "--help" or "-h" or "/?"]:
                 await output.WriteLineAsync(Usage).ConfigureAwait(false);
@@ -79,9 +83,12 @@ internal static class Program
             FolderSizeClient client = FolderSizeClient.Connect(ConnectLimit, pipeName);
             await using (client.ConfigureAwait(false))
             {
-                return args[0] == "size"
-                    ? await SizesAsync(client, args.AsMemory(1), output, error).ConfigureAwait(false)
-                    : await StatusAsync(client, output, error).ConfigureAwait(false);
+                return args[0] switch
+                {
+                    "size" => await SizesAsync(client, args.AsMemory(1), output, error).ConfigureAwait(false),
+                    "status" => await StatusAsync(client, output, error).ConfigureAwait(false),
+                    _ => await RebuildAsync(client, char.ToUpperInvariant(args[1][0]), output, error).ConfigureAwait(false),
+                };
             }
         }
         catch (Win32Exception e)
@@ -187,6 +194,26 @@ internal static class Program
         }
 
         return Done;
+    }
+
+    private static async Task<int> RebuildAsync(FolderSizeClient client, char letter, TextWriter output, TextWriter error)
+    {
+        using var time = new CancellationTokenSource(AnswerLimit);
+        ReplyStatus status = await client.RebuildAsync(letter, time.Token).ConfigureAwait(false);
+        switch (status)
+        {
+            case ReplyStatus.Ok:
+                await output.WriteLineAsync($@"Drive {letter}:\ is being indexed again. It has no sizes until that is done; ""foldersize status"" shows when.").ConfigureAwait(false);
+                return Done;
+            case ReplyStatus.NotIndexed:
+                await error.WriteLineAsync($@"The FolderSize service does not index drive {letter}:\.").ConfigureAwait(false);
+                return NoSize;
+            case ReplyStatus.NotPermitted:
+                await error.WriteLineAsync("Only an administrator can do this. Open the terminal with \"Run as administrator\" and try again.").ConfigureAwait(false);
+                return NoAnswer;
+            default:
+                return await RefusedAsync(status, error).ConfigureAwait(false);
+        }
     }
 
     private static async Task<int> RefusedAsync(ReplyStatus status, TextWriter error)
