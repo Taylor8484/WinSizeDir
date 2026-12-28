@@ -18,8 +18,9 @@
 # The service does not start with Windows. After a restart, attach the drive again
 # (fixture.ps1 attach) and run: sc.exe start FolderSize
 #
-# Ordinary users see no sizes until an administrator turns them on; 0 turns them off again:
-#   reg.exe add HKLM\SOFTWARE\FolderSize /v ShowTotalsToEveryone /t REG_DWORD /d 1 /f
+# Ordinary users see no sizes until an administrator turns them on, and off again, with
+#   & 'C:\Program Files\FolderSize-VM\foldersize.exe' show-sizes everyone
+#   & 'C:\Program Files\FolderSize-VM\foldersize.exe' show-sizes administrators
 
 [CmdletBinding()]
 param(

@@ -12,15 +12,18 @@ using FolderSize.Ipc;
 namespace FolderSize.Cli;
 
 /// <summary>
-/// <c>foldersize size FOLDER...</c>, <c>status</c> and <c>rebuild DRIVE</c>. Exit codes: 0 done,
-/// 1 a folder has no size or the drive is not indexed, 2 wrong usage, 3 no answer or refused.
+/// <c>foldersize size FOLDER...</c>, <c>status</c>, <c>rebuild DRIVE</c> and <c>show-sizes</c>.
+/// Exit codes: 0 done, 1 a folder has no size, the drive is not indexed or nothing was changed, 2 wrong usage, 3 no answer or refused.
 /// </summary>
 internal static class Program
 {
     internal const int Done = 0;
     internal const int NoSize = 1;
     internal const int WrongUsage = 2;
+    internal const int NotDone = 1;
     internal const int NoAnswer = 3;
+
+    internal const string NeedsAdministrator = "Only an administrator can do this. Open the terminal with \"Run as administrator\" and try again.";
 
     private const string Usage = """
         Shows folder sizes from the FolderSize service.
@@ -29,9 +32,14 @@ internal static class Program
           foldersize status           whether the service works, and for which drives
           foldersize rebuild DRIVE    throws away the index of a drive, such as D:, and builds a
                                       new one; needs a terminal opened as administrator
+          foldersize show-sizes       who sees folder sizes on this computer
+          foldersize show-sizes everyone [--yes]
+          foldersize show-sizes administrators
+                                      changes it; needs a terminal opened as administrator.
+                                      --yes turns it on without asking
 
-        Exit codes: 0 done, 1 a folder has no size or the drive is not indexed, 2 wrong usage,
-        3 the service did not answer or refused.
+        Exit codes: 0 done, 1 a folder has no size, the drive is not indexed or nothing was
+        changed, 2 wrong usage, 3 the service did not answer, or this was refused.
         """;
 
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(3);
@@ -49,7 +57,7 @@ internal static class Program
 
         try
         {
-            return await RunAsync(args, Console.Out, Console.Error, Protocol.PipeName).ConfigureAwait(false);
+            return await RunAsync(args, Console.Out, Console.Error, Protocol.PipeName, Console.IsInputRedirected ? null : Console.In).ConfigureAwait(false);
         }
         finally
         {
@@ -61,7 +69,7 @@ internal static class Program
     }
 
     /// <summary>The whole program, apart from the console.</summary>
-    internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string pipeName)
+    internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error, string pipeName, TextReader? input = null)
     {
         switch (args)
         {
@@ -69,6 +77,10 @@ internal static class Program
             case ["status"]:
             case ["rebuild", [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ':'] or [>= 'A' and <= 'Z' or >= 'a' and <= 'z', ':', '\\']]:
                 break;
+            case ["show-sizes"]:
+            case ["show-sizes", "everyone" or "administrators"]:
+            case ["show-sizes", "everyone", "--yes"]:
+                return await new ShowSizes(DisclosureSetting.Read, DisclosureSetting.CanWrite, DisclosureSetting.Write).RunAsync(args[1..], input, output, error).ConfigureAwait(false);
             case ["help" or "--help" or "-h" or "/?"]:
                 await output.WriteLineAsync(Usage).ConfigureAwait(false);
                 return Done;
@@ -209,7 +221,7 @@ internal static class Program
                 await error.WriteLineAsync($@"The FolderSize service does not index drive {letter}:\.").ConfigureAwait(false);
                 return NoSize;
             case ReplyStatus.NotPermitted:
-                await error.WriteLineAsync("Only an administrator can do this. Open the terminal with \"Run as administrator\" and try again.").ConfigureAwait(false);
+                await error.WriteLineAsync(NeedsAdministrator).ConfigureAwait(false);
                 return NoAnswer;
             default:
                 return await RefusedAsync(status, error).ConfigureAwait(false);

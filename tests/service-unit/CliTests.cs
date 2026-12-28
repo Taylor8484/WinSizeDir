@@ -19,6 +19,7 @@ internal static class CliTests
         yield return (nameof(SizesReadLikeExplorers), SizesReadLikeExplorers);
         yield return (nameof(WrongUsageExplains), WrongUsageExplains);
         yield return (nameof(ProblemsAreNamed), ProblemsAreNamed);
+        yield return (nameof(ShowingToEveryoneNeedsAYes), ShowingToEveryoneNeedsAYes);
         yield return (nameof(PrintsSizes), PipeTests.Elevated(PrintsSizes));
         yield return (nameof(PrintsStatus), PipeTests.Elevated(PrintsStatus));
         yield return (nameof(AsksForRebuild), PipeTests.Elevated(AsksForRebuild));
@@ -56,13 +57,56 @@ internal static class CliTests
 
     private static void WrongUsageExplains()
     {
-        foreach (string[] args in new string[][] { [], ["size"], ["status", "x"], ["rebuild"], ["rebuild", "T"], ["rebuild", @"T:\x"], ["rebuild", "1:"], ["rebuild", "T:", "U:"], ["SIZE", "x"] })
+        foreach (string[] args in new string[][] { [], ["size"], ["status", "x"], ["rebuild"], ["rebuild", "T"], ["rebuild", @"T:\x"], ["rebuild", "1:"], ["rebuild", "T:", "U:"], ["show-sizes", "everybody"], ["show-sizes", "everyone", "yes"], ["show-sizes", "administrators", "--yes"], ["SIZE", "x"] })
         {
             (int code, string output, string error) = Run("unused", args);
             Check.True(code == 2 && output.Length == 0 && error.Contains("foldersize status", StringComparison.Ordinal));
         }
 
         Check.Equal(0, Run("unused", "--help").Code);
+    }
+
+    private static void ShowingToEveryoneNeedsAYes()
+    {
+        bool setting = false;
+        int writes = 0;
+        bool administrator = true;
+        (int, string, string) Ask(string? answer, params string[] args)
+        {
+            using var output = new StringWriter { NewLine = "\n" };
+            using var error = new StringWriter { NewLine = "\n" };
+            using StringReader? input = answer is null ? null : new StringReader(answer);
+            var command = new ShowSizes(() => setting, () => administrator, value =>
+            {
+                setting = value;
+                writes++;
+            });
+            int code = command.RunAsync(args, input, output, error).GetAwaiter().GetResult();
+            return (code, output.ToString(), error.ToString());
+        }
+
+        const string everyone = "Folder sizes are shown to everyone who signs in to this computer.\n";
+        const string administrators = "Folder sizes are shown to administrators only.\n";
+        Check.Equal((0, administrators, string.Empty), Ask(null));
+        foreach (string? answer in new[] { string.Empty, "\n", "y\n", "no\n", "yes please\n", null }) // The first is a closed input, the last a script.
+        {
+            (int code, string output, _) = Ask(answer, "everyone");
+            Check.True(code == 1 && writes == 0 && !setting && output.StartsWith(ShowSizes.Explanation, StringComparison.Ordinal), output);
+        }
+
+        (int done, string text, _) = Ask(" Yes \n", "everyone");
+        Check.True(done == 0 && setting && writes == 1 && text.EndsWith(everyone, StringComparison.Ordinal), text);
+        Check.Equal((0, everyone, string.Empty), Ask(null));
+        Check.Equal((0, administrators, string.Empty), Ask(null, "administrators")); // Off without a question.
+        Check.Equal((0, everyone, string.Empty), Ask(null, "everyone", "--yes"));
+
+        administrator = false;
+        writes = 0;
+        foreach (string[] args in new string[][] { ["everyone"], ["everyone", "--yes"], ["administrators"] })
+        {
+            (int code, string output, string error) = Ask("yes\n", args);
+            Check.True(code == 3 && output.Length == 0 && error.StartsWith("Only an administrator", StringComparison.Ordinal) && writes == 0 && setting, output + error);
+        }
     }
 
     private static void ProblemsAreNamed()

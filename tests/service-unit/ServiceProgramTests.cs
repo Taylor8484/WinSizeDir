@@ -66,6 +66,7 @@ internal static partial class ServiceProgramTests
             Step("follows changes", FollowsChanges);
             Step("answers the command-line tool", () => AnswersTool(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
             Step("applies the setting and the folder check", AppliesSettingAndFolderCheck);
+            Step("follows the tool's setting", () => FollowsToolsSetting(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
             Step("rebuilds when an administrator asks", () => RebuildsWhenAsked(Path.Combine(Path.GetDirectoryName(program)!, "foldersize.exe")));
             Step("catches up after a stop", CatchesUpAfterStop);
             Step("recovers from being killed", RecoversFromKill);
@@ -192,6 +193,39 @@ internal static partial class ServiceProgramTests
         settings.SetValue("ShowTotalsToEveryone", 0);
         Check.Equal(ReplyStatus.NotPermitted, AsUser(open).Status);
         Check.Throws<UnauthorizedAccessException>(() => SecondUserTests.As(SecondUserTests.Interactive, () => Directory.GetFiles(Work)));
+    }
+
+    private static void FollowsToolsSetting(string tool)
+    {
+        string folder = Root + "empty";
+        ReplyStatus AsUser() => SecondUserTests.As(SecondUserTests.Interactive, () => Ask(folder)).Status;
+        Registry.LocalMachine.DeleteSubKeyTree(SettingsKey, throwOnMissingSubKey: false); // As on a new computer.
+        Check.Equal(ReplyStatus.NotPermitted, AsUser());
+        foreach (string[] args in new string[][] { ["show-sizes", "everyone", "--yes"], ["show-sizes", "administrators"] })
+        {
+            (int code, _, string error) = SecondUserTests.As(SecondUserTests.Interactive, () => CliTests.Run(Protocol.PipeName, args));
+            Check.True(code == 3 && error.StartsWith("Only an administrator", StringComparison.Ordinal), error);
+            Check.Throws<UnauthorizedAccessException>(() => SecondUserTests.As(SecondUserTests.Interactive, () =>
+            {
+                DisclosureSetting.Write(true); // Without the tool's own check first.
+                return 0;
+            }));
+        }
+
+        using (RegistryKey? none = Registry.LocalMachine.OpenSubKey(SettingsKey))
+        {
+            Check.True(none is null);
+        }
+
+        Check.True(Run(tool, out string output, "show-sizes", "everyone", "--yes") == 0 && output.Contains("shown to everyone", StringComparison.Ordinal), output);
+        Check.Equal(ReplyStatus.Ok, AsUser()); // From the next request, without a restart.
+        Check.True(SecondUserTests.As(SecondUserTests.Interactive, () => CliTests.Run(Protocol.PipeName, "show-sizes")).Output.Contains("shown to everyone", StringComparison.Ordinal));
+
+        // Now that the key exists: the ordinary user may not change it either.
+        Check.True(SecondUserTests.As(SecondUserTests.Interactive, () => CliTests.Run(Protocol.PipeName, "show-sizes", "administrators")).Code == 3);
+        Check.Equal(ReplyStatus.Ok, AsUser());
+        Check.True(Run(tool, out output, "show-sizes", "administrators") == 0 && output.Contains("administrators only", StringComparison.Ordinal), output);
+        Check.Equal(ReplyStatus.NotPermitted, AsUser());
     }
 
     private static void RebuildsWhenAsked(string tool)

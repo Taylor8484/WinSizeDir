@@ -172,6 +172,7 @@ internal static partial class SecondUserTests
             Check.True(code == 3 && error.StartsWith("Only an administrator can do this.", StringComparison.Ordinal), error);
             Check.Equal(5L, f.Ask(a).Folders[0].Bytes);
             Check.True(CliTests.Run(f.PipeName, "status").Output.Contains("must create one", StringComparison.Ordinal));
+            Check.True(!DisclosureSetting.CanWrite()); // Windows itself refuses the setting.
         });
         Check.True(f.Totals.Rebuilds.IsEmpty);
         Check.True(Fixture.Wait(f.Connect().RebuildAsync('T', CancellationToken.None)) == ReplyStatus.Ok && f.Totals.Rebuilds.Count == 1); // This process is elevated.

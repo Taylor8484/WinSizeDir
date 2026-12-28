@@ -10,7 +10,7 @@ using System.Security;
 using System.ServiceProcess;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Win32;
+using FolderSize.Ipc;
 
 namespace FolderSize.Service.Host;
 
@@ -92,7 +92,7 @@ internal sealed class FolderSizeService : ServiceBase
 
         try
         {
-            _pipe = new PipeServer(new IndexedVolumes(indexers), Settings.ShowToEveryone, new PipeServerOptions { Service = own });
+            _pipe = new PipeServer(new IndexedVolumes(indexers), DisclosureSetting.Read, new PipeServerOptions { Service = own });
         }
         catch (Exception e) when (e is UnauthorizedAccessException or Win32Exception)
         {
@@ -169,27 +169,6 @@ internal sealed class FolderSizeService : ServiceBase
         catch (Exception e) when (e is Win32Exception or InvalidOperationException or SecurityException or ArgumentException or UnauthorizedAccessException)
         {
             // The log is full or not registered. The service matters more.
-        }
-    }
-}
-
-/// <summary>Settings an administrator controls. Where they are stored is provisional.</summary>
-internal static class Settings
-{
-    /// <summary>Whether everyone signed in may see totals (ADR-008). Off unless the value is exactly 1.</summary>
-    /// <returns>The setting as it is now.</returns>
-    public static bool ShowToEveryone()
-    {
-        try
-        {
-            // HKLM\SOFTWARE can be changed by administrators only.
-            using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-            using RegistryKey? key = machine.OpenSubKey(@"SOFTWARE\FolderSize");
-            return key?.GetValue("ShowTotalsToEveryone") is 1;
-        }
-        catch (Exception e) when (e is SecurityException or System.IO.IOException or UnauthorizedAccessException)
-        {
-            return false;
         }
     }
 }

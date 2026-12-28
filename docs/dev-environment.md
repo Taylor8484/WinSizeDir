@@ -93,6 +93,7 @@ pwsh -File tests\service-vm\service-vm.ps1 install
 pwsh -File tests\service-vm\service-vm.ps1 check               # compares every fixture folder with its known total
 & 'C:\Program Files\FolderSize-VM\foldersize.exe' status
 & 'C:\Program Files\FolderSize-VM\foldersize.exe' rebuild R:     # optional: a new index, from an elevated terminal
+& 'C:\Program Files\FolderSize-VM\foldersize.exe' show-sizes everyone   # optional: ordinary users see sizes too; "administrators" turns it off
 pwsh -File tests\service-vm\service-vm.ps1 remove
 ```
 
