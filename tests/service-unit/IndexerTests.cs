@@ -49,24 +49,19 @@ internal static class IndexerTests
         FolderIdentity id = IdentityOf(folder);
         string index = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "foldersize-test-" + Guid.NewGuid().ToString("N"));
         var indexer = new VolumeIndexer(data.Root, index, service: null);
-        int reports = 0;
-        long bytesAtReport = -1;
-        indexer.SizesChanged += () =>
+        var reports = new ConcurrentQueue<FolderAnswer>();
+        indexer.SizesChanged += () => reports.Enqueue(indexer.Find(id)); // The new size must be there already.
+        void Expect(bool report, long bytes, Action change)
         {
-            Volatile.Write(ref bytesAtReport, indexer.Find(id).Bytes); // The new size must be there already.
-            Interlocked.Increment(ref reports);
-        };
-        void Expect(int count, long bytes, Action change)
-        {
-            Volatile.Write(ref reports, 0);
+            reports.Clear();
             change();
-            if (count > 0)
+            if (report)
             {
-                PipeTests.Until(() => Volatile.Read(ref reports) > 0 && Volatile.Read(ref bytesAtReport) == bytes);
+                PipeTests.Until(() => reports.Contains(new FolderAnswer(FolderStatus.Ready, bytes)));
             }
 
             Thread.Sleep(1500); // More than a batch takes.
-            Check.True((Volatile.Read(ref reports) > 0) == (count > 0), $"{reports} reports, {bytes} bytes");
+            Check.True(reports.IsEmpty != report, $"{reports.Count} reports, {bytes} bytes");
             Check.Equal(new FolderAnswer(FolderStatus.Ready, bytes), indexer.Find(id));
         }
 
@@ -74,18 +69,18 @@ internal static class IndexerTests
         {
             Running(indexer, () =>
             {
-                PipeTests.Until(() => indexer.State == VolumeState.Ready && Volatile.Read(ref reports) == 1); // It starts to give sizes.
-                Expect(1, 150, () => File.WriteAllBytes(file, new byte[150]));
-                Expect(0, 150, () =>
+                PipeTests.Until(() => reports.Contains(new FolderAnswer(FolderStatus.Ready, 100))); // It starts to give sizes.
+                Expect(true, 150, () => File.WriteAllBytes(file, new byte[150]));
+                Expect(false, 150, () =>
                 {
                     using FileStream same = File.OpenWrite(file);
                     same.WriteByte(1); // Other content, the same size.
                 });
-                Expect(0, 150, () => File.Move(file, file + "2"));
-                Expect(0, 150, () => File.SetLastWriteTimeUtc(file + "2", DateTime.UnixEpoch));
-                Expect(1, 150, () => Directory.CreateDirectory(folder + "\\new")); // It has a size to show now.
-                Expect(1, 0, () => File.Delete(file + "2"));
-                Expect(1, 0, indexer.Rebuild);
+                Expect(false, 150, () => File.Move(file, file + "2"));
+                Expect(false, 150, () => File.SetLastWriteTimeUtc(file + "2", DateTime.UnixEpoch));
+                Expect(true, 150, () => Directory.CreateDirectory(folder + "\\new")); // It has a size to show now.
+                Expect(true, 0, () => File.Delete(file + "2"));
+                Expect(true, 0, indexer.Rebuild);
             });
         }
         finally
